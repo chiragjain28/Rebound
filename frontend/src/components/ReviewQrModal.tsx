@@ -145,7 +145,7 @@ export const ReviewQrModal: React.FC<ReviewQrModalProps> = ({ onClose }) => {
         <body>
           <div class="card">
             <div class="badge">🎱 Rebound Snooker & Pool Club</div>
-            <h1>Rate Your Frame ⚡</h1>
+            <h1>Rate Your Frame</h1>
             <p class="sub">Scan with your camera • AI drafts your review in seconds!</p>
             <div class="qr-box">
               <img src="${qrImageUrl}" alt="Scan QR Code" />
@@ -229,7 +229,7 @@ export const ReviewQrModal: React.FC<ReviewQrModalProps> = ({ onClose }) => {
                 <div className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest mb-1">
                   🎱 Rebound
                 </div>
-                <h4 className="text-xs font-black mb-2">Rate Your Frame ⚡</h4>
+                <h4 className="text-xs font-black mb-2">Rate Your Frame</h4>
                 <div className="bg-white p-2 rounded-xl inline-block shadow-inner">
                   <img
                     src={qrImageUrl}

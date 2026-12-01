@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../index';
 import { authenticateToken } from '../middleware/auth';
 import { broadcast } from '../websocket';
+import { reconcileCustomerWallet } from '../services/walletReconciliation.service';
 
 const router = Router();
 
@@ -238,8 +239,16 @@ router.post('/', authenticateToken, async (req, res) => {
       data: { currentCreditDue: { increment: numAmount } }
     });
 
-    broadcast({ type: 'CREDIT_RECORD_CREATE', creditRecord, udhar: creditRecord });
-    res.status(201).json(creditRecord);
+    // If customer has any available advance balance in wallet, immediately reconcile!
+    await reconcileCustomerWallet(customerId);
+
+    const updatedCredit = await prisma.creditRecord.findUnique({
+      where: { id: creditRecord.id },
+      include: { customer: true, visit: true }
+    });
+
+    broadcast({ type: 'CREDIT_RECORD_CREATE', creditRecord: updatedCredit || creditRecord, udhar: updatedCredit || creditRecord });
+    res.status(201).json(updatedCredit || creditRecord);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

@@ -47,7 +47,8 @@ model Customer {
   lastName         String         @default("")
   name             String         // Full combined name "firstName lastName"
   phone            String         @unique
-  currentCreditDue Float          @default(0) // Live outstanding balance
+  currentCreditDue Float          @default(0) // Live outstanding balance (what customer owes)
+  advanceBalance   Float          @default(0) // Live pre-paid advance / deposit balance (what lounge owes customer)
   lifetimeSpend    Float          @default(0)
   lifetimePaid     Float          @default(0)
   totalVisits      Int            @default(0)

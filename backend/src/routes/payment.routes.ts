@@ -79,7 +79,10 @@ router.post('/', authenticateToken, async (req, res) => {
           where: {
             customerId,
             status: 'unpaid',
-            visitId: { not: visit.id }
+            OR: [
+              { visitId: null },
+              { visitId: { not: visit.id } }
+            ]
           },
           orderBy: { createdAt: 'asc' }
         });

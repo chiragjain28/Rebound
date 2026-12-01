@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { prisma } from '../index';
 import { authenticateToken } from '../middleware/auth';
 import { getPlayHourlyRate } from '../utils/pricing';
+import { broadcast } from '../websocket';
+import { reconcileCustomerWallet, applyAdvanceTowardsDebt } from '../services/walletReconciliation.service';
 
 const router = Router();
 
@@ -59,6 +61,7 @@ router.get('/all', authenticateToken, async (req, res) => {
         lastName: true,
         phone: true,
         currentCreditDue: true,
+        advanceBalance: true,
         totalVisits: true
       }
     });
@@ -72,6 +75,7 @@ router.get('/all', authenticateToken, async (req, res) => {
       phone: c.phone,
       customerPhone: c.phone,
       currentCreditDue: c.currentCreditDue,
+      advanceBalance: c.advanceBalance || 0,
       totalVisits: c.totalVisits
     }));
 
@@ -110,6 +114,11 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
 
     const customerId = customer.id;
 
+    // Automatically reconcile any advance wallet balance against outstanding debts
+    const recResult = await reconcileCustomerWallet(customerId);
+    customer.advanceBalance = recResult.advanceBalance;
+    customer.currentCreditDue = recResult.currentCreditDue;
+
     // Fetch all visits (active & completed) for this customer
     const visits = await prisma.visit.findMany({
       where: { customerId },
@@ -125,7 +134,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         tablePlays: {
           include: {
             table: {
-              select: { id: true, number: true, gameType: true }
+              select: { id: true, number: true, gameType: true, ratePerHour: true }
             }
           },
           orderBy: { startTime: 'asc' }
@@ -174,6 +183,19 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
 
     const todayStr = getLocalDateStr(new Date());
 
+    // Fetch all credit settlements made by customer
+    const creditSettlements = await prisma.payment.findMany({
+      where: {
+        customerId,
+        type: 'credit_settlement'
+      },
+      include: {
+        visit: true
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    const totalCreditSettledLifetime = creditSettlements.reduce((sum, cs) => sum + cs.amount, 0);
+
     // Group visits by local date of startTime (e.g. 23:30 on 19th Oct stays on 19th Oct)
     const daysMap = new Map<string, {
       date: string;
@@ -183,7 +205,9 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
       totalDayPaid: number;
       dayCreditAdded: number;
       dayUdharAdded: number;
+      dayCreditSettled: number;
       visits: any[];
+      creditSettlements: any[];
     }>();
 
     let totalLifetimeBill = 0;
@@ -193,10 +217,10 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
       // Calculate live table play cost for any in-progress plays
       const calculatedTablePlays = v.tablePlays.map(tp => {
         let cost = tp.cost;
+        const rate = getPlayHourlyRate(tp);
         if (!tp.endTime) {
-          const elapsedHours = Math.max(0, (Date.now() - new Date(tp.startTime).getTime()) / (1000 * 60 * 60));
-          const rate = getPlayHourlyRate(tp);
-          cost = Math.round(elapsedHours * rate * 100) / 100;
+          const durationMinutes = Math.max(0, (Date.now() - new Date(tp.startTime).getTime()) / 60000);
+          cost = Math.round((durationMinutes / 60) * rate);
         }
         return {
           id: tp.id,
@@ -206,6 +230,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
           startTime: tp.startTime,
           endTime: tp.endTime,
           cost,
+          ratePerHour: rate,
           createdBy: tp.createdBy
         };
       });
@@ -218,7 +243,10 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
       }
 
       totalLifetimeBill += visitTotal;
-      const vPaid = v.payments.reduce((sum, p) => sum + p.amount, 0);
+      const vPaid = v.payments
+        .filter((p: any) => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+        .reduce((sum, p) => sum + p.amount, 0);
+      const vCreditSettled = v.payments.filter((p: any) => p.type === 'credit_settlement').reduce((sum, p) => sum + p.amount, 0);
       totalLifetimePaid += vPaid;
 
       const dateKey = getLocalDateStr(v.startTime);
@@ -239,13 +267,19 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
           totalDayPaid: 0,
           dayCreditAdded: 0,
           dayUdharAdded: 0,
-          visits: []
+          dayCreditSettled: 0,
+          visits: [],
+          creditSettlements: []
         });
       }
 
       const vSettledCredit = v.creditRecords.reduce((sum, c) => sum + (c.settledAmount || 0), 0);
       const vUnpaidCredit = v.creditRecords.filter(c => c.status === 'unpaid').reduce((sum, c) => sum + (c.amount - c.settledAmount), 0);
       const vTotalPaid = vPaid + vSettledCredit;
+      // Only count credit_settlement payments that went towards OTHER older visits' debt
+      // (avoid double-counting settlements that already paid off this visit's own creditRecords)
+      const vExtraOldDebtSettled = Math.max(0, Math.round((vCreditSettled - vSettledCredit) * 100) / 100);
+      const vNetCollected = Math.round((vTotalPaid + vExtraOldDebtSettled) * 100) / 100;
       const vBalanceDue = v.creditRecords.length > 0 ? vUnpaidCredit : Math.max(0, visitTotal - vPaid);
       let vPaymentStatus = v.paymentStatus;
       if (vBalanceDue === 0 && (vTotalPaid > 0 || visitTotal === 0)) {
@@ -273,6 +307,9 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         itemsTotal: v.itemsTotal,
         customAmount: v.customAmount,
         paidAmount: vTotalPaid,
+        visitPaid: vPaid,
+        creditSettledAmount: vExtraOldDebtSettled,
+        totalCollected: vNetCollected,
         balanceDue: vBalanceDue,
         paymentStatus: vPaymentStatus,
         tablePlays: calculatedTablePlays,
@@ -314,6 +351,68 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
     for (const day of daysMap.values()) {
       day.visits.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     }
+
+    // Record credit settlements into daily timeline
+    for (const cs of creditSettlements) {
+      const dateKey = getLocalDateStr(cs.createdAt);
+      const dateObj = new Date(cs.createdAt);
+      if (!daysMap.has(dateKey)) {
+        daysMap.set(dateKey, {
+          date: dateKey,
+          formattedDate: dateObj.toLocaleDateString('en-IN', {
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric'
+          }),
+          isToday: dateKey === todayStr,
+          totalDayBill: 0,
+          totalDayPaid: 0,
+          dayCreditAdded: 0,
+          dayUdharAdded: 0,
+          dayCreditSettled: 0,
+          visits: [],
+          creditSettlements: []
+        });
+      }
+      const dayGroup = daysMap.get(dateKey)!;
+      if (!dayGroup.creditSettlements) dayGroup.creditSettlements = [];
+      dayGroup.dayCreditSettled = (dayGroup.dayCreditSettled || 0) + cs.amount;
+      dayGroup.creditSettlements.push({
+        id: cs.id,
+        amount: cs.amount,
+        method: cs.method,
+        timeStr: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        visitId: cs.visitId,
+        createdAt: cs.createdAt
+      });
+    }
+
+    // Build structured history of debt settlements
+    const debtSettlementHistory = creditSettlements.map(cs => {
+      const dateObj = new Date(cs.createdAt);
+      const dateKey = getLocalDateStr(cs.createdAt);
+      const day = daysMap.get(dateKey);
+      const visitIdx = cs.visit && day ? day.visits.findIndex((v: any) => v.id === cs.visit.id) : -1;
+      const visitNumber = visitIdx >= 0 ? visitIdx + 1 : null;
+
+      return {
+        id: cs.id,
+        amount: cs.amount,
+        method: cs.method,
+        date: dateKey,
+        formattedDate: dateObj.toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        }),
+        timeStr: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        visitId: cs.visitId,
+        visitNumber,
+        context: cs.visitId ? `Paid during Visit #${visitNumber || ''} checkout` : 'Direct Counter Udhar Settlement',
+        createdAt: cs.createdAt
+      };
+    });
 
     // Build structured breakdown of unpaid credits
     const unpaidCreditBreakdown = unpaidCredits.map(c => {
@@ -368,10 +467,13 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         lifetimePaid: totalLifetimePayment,
         currentCreditDue,
         currentUdharDue: currentCreditDue,
+        totalCreditSettledLifetime,
+        advanceBalance: customer.advanceBalance || 0,
         previousCreditDue,
         previousUdharDue: previousCreditDue,
         unpaidCreditsBreakdown: unpaidCreditBreakdown,
-        unpaidUdharsBreakdown: unpaidCreditBreakdown
+        unpaidUdharsBreakdown: unpaidCreditBreakdown,
+        debtSettlementHistory
       },
       timeline,
       legacySessions: legacySessions.map(ls => ({
@@ -728,6 +830,59 @@ router.delete('/:phone', authenticateToken, async (req, res) => {
     res.json({ message: `Customer "${existing.name}" deleted successfully` });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Record an advance deposit on a customer's pre-paid wallet (auto-settles any outstanding debt first)
+router.post('/:id/advance', authenticateToken, async (req: any, res) => {
+  try {
+    const customerId = parseInt(req.params.id);
+    const { amount, method } = req.body;
+    const numAmount = parseFloat(amount);
+    if (isNaN(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: 'Valid advance payment amount is required' });
+    }
+
+    const customer = await prisma.customer.findUnique({ where: { id: customerId } });
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    // Step 1: If customer has outstanding Udhar, apply advance to settle debt first!
+    const { settledDebt, remainingAdvance } = await applyAdvanceTowardsDebt(
+      customerId,
+      numAmount,
+      method || 'Cash'
+    );
+
+    // Step 2: If there is remaining advance, deposit it into customer's advanceBalance
+    if (remainingAdvance > 0) {
+      await prisma.customer.update({
+        where: { id: customerId },
+        data: { advanceBalance: { increment: remainingAdvance } }
+      });
+      await prisma.payment.create({
+        data: {
+          customerId,
+          amount: remainingAdvance,
+          method: method || 'Cash',
+          type: 'advance_deposit'
+        }
+      });
+    }
+
+    const updated = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, name: true, phone: true, advanceBalance: true, currentCreditDue: true }
+    });
+
+    broadcast({ type: 'CUSTOMER_ADVANCE_UPDATE', customer: updated });
+    res.json({
+      success: true,
+      settledDebt,
+      depositedToWallet: remainingAdvance,
+      customer: updated
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
   }
 });
 

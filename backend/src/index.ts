@@ -21,6 +21,7 @@ import customerRoutes from './routes/customer.routes';
 import inventoryRoutes from './routes/inventory.routes';
 import reviewRoutes from './routes/review.routes';
 import { initNightlyAutoCloseJob } from './jobs/nightlyAutoClose';
+import { reconcileAllCustomers } from './services/walletReconciliation.service';
 
 // Load .env.local first (dev overrides), then fallback to .env (prod defaults)
 dotenv.config({ path: '.env.local', override: true });
@@ -105,6 +106,7 @@ server.listen(port, async () => {
     await prisma.$queryRaw`SELECT 1`;
     console.log('[DB] Local PostgreSQL connected successfully.');
     initNightlyAutoCloseJob();
+    await reconcileAllCustomers();
   } catch (err) {
     console.warn('[DB] Warning: Cannot reach database server (' + (err.message || err) + ').');
     console.warn("[DB] Ensure local PostgreSQL is running (run 'npm run db:start').");

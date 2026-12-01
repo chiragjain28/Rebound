@@ -162,7 +162,9 @@ router.post('/', authenticateToken, async (req: any, res) => {
       if (updatedVisit) {
         const itemsTotal = updatedVisit.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
         const visitTotal = Math.max(0, itemsTotal + updatedVisit.tablesTotal + updatedVisit.customAmount);
-        const paidAmount = updatedVisit.payments.reduce((sum, p) => sum + p.amount, 0);
+        const paidAmount = updatedVisit.payments
+          .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+          .reduce((sum, p) => sum + p.amount, 0);
         const balanceDue = Math.max(0, visitTotal - paidAmount);
 
         let paymentStatus = updatedVisit.paymentStatus;
@@ -252,7 +254,9 @@ router.delete('/:id', authenticateToken, async (req, res) => {
       });
       const newItemsTotal = remainingOrders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
       const newVisitTotal = Math.max(0, newItemsTotal + visit.tablesTotal + visit.customAmount);
-      const paidAmount = visit.payments.reduce((sum, p) => sum + p.amount, 0);
+      const paidAmount = visit.payments
+        .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+        .reduce((sum, p) => sum + p.amount, 0);
       const balanceDue = Math.max(0, newVisitTotal - paidAmount);
 
       let paymentStatus = visit.paymentStatus;

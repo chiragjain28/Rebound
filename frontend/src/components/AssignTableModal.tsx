@@ -52,6 +52,12 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
   // PS4 player count state: 1 (₹80/hr), 2 (₹150/hr), 3 (₹200/hr), 4 (₹200/hr)
   const [playerCount, setPlayerCount] = useState<number>(1);
 
+  // Start Time and Duration / End Time states
+  const [startTimePreset, setStartTimePreset] = useState<'now' | '-15m' | '-30m' | '-1h' | 'custom'>('now');
+  const [customStartTime, setCustomStartTime] = useState<string>('');
+  const [durationPreset, setDurationPreset] = useState<'open' | '30m' | '1h' | '1.5h' | '2h' | 'custom'>('open');
+  const [customEndTime, setCustomEndTime] = useState<string>('');
+
   // New customer form state
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
@@ -62,52 +68,74 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
 
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Live search existing customers
-  useEffect(() => {
-    const q = searchQuery.trim();
-    if (q.length < 1) {
-      setSearchResults([]);
-      setSearching(false);
-      return;
-    }
-
-    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
-
-    searchTimeoutRef.current = setTimeout(async () => {
-      try {
-        setSearching(true);
-        const results = await api.get(`/customers/search?q=${encodeURIComponent(q)}`);
-        if (Array.isArray(results)) {
-          setSearchResults(results);
-        } else {
-          setSearchResults([]);
-        }
-      } catch (err) {
-        console.error('Customer search failed:', err);
-      } finally {
-        setSearching(false);
-      }
-    }, 250);
-
-    return () => {
-      if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
-    };
-  }, [searchQuery]);
-
   // Dynamic PS4 rate
   const ps4Rate = playerCount === 1 ? 80 : playerCount === 2 ? 150 : 200;
 
+  // Helper to compute ISO start and end timestamps based on user selection
+  const computeAssignTimes = () => {
+    const now = new Date();
+    let start = new Date(now);
+
+    if (startTimePreset === '-15m') {
+      start = new Date(now.getTime() - 15 * 60000);
+    } else if (startTimePreset === '-30m') {
+      start = new Date(now.getTime() - 30 * 60000);
+    } else if (startTimePreset === '-1h') {
+      start = new Date(now.getTime() - 60 * 60000);
+    } else if (startTimePreset === 'custom' && customStartTime) {
+      const [hh, mm] = customStartTime.split(':').map(Number);
+      if (!isNaN(hh) && !isNaN(mm)) {
+        start.setHours(hh, mm, 0, 0);
+      }
+    }
+
+    let end: Date | null = null;
+    let durationMins = 0;
+    if (durationPreset === '30m') {
+      durationMins = 30;
+      end = new Date(start.getTime() + 30 * 60000);
+    } else if (durationPreset === '1h') {
+      durationMins = 60;
+      end = new Date(start.getTime() + 60 * 60000);
+    } else if (durationPreset === '1.5h') {
+      durationMins = 90;
+      end = new Date(start.getTime() + 90 * 60000);
+    } else if (durationPreset === '2h') {
+      durationMins = 120;
+      end = new Date(start.getTime() + 120 * 60000);
+    } else if (durationPreset === 'custom' && customEndTime) {
+      const [hh, mm] = customEndTime.split(':').map(Number);
+      if (!isNaN(hh) && !isNaN(mm)) {
+        end = new Date(start);
+        end.setHours(hh, mm, 0, 0);
+        if (end.getTime() <= start.getTime()) {
+          end.setDate(end.getDate() + 1);
+        }
+        durationMins = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60000));
+      }
+    }
+
+    return {
+      startTimeStr: startTimePreset === 'now' ? undefined : start.toISOString(),
+      endTimeStr: end ? end.toISOString() : undefined,
+      durationMins
+    };
+  };
+
   // Assign to existing customer
-  const handleAssignExisting = async (customer: CustomerSuggestion) => {
+  const handleAssignExisting = async (customer: CustomerSuggestion, immediate: boolean = false) => {
     try {
       setError('');
       setAssigningId(customer.id);
+      const times = immediate ? { startTimeStr: undefined, endTimeStr: undefined } : computeAssignTimes();
 
       const res = await api.post(`/tables/${table.id}/assign`, {
         customerId: customer.id,
         customerName: customer.name,
         customerPhone: customer.phone,
-        playerCount: table.gameType === 'PS4' ? playerCount : 1
+        playerCount: table.gameType === 'PS4' ? playerCount : 1,
+        startTime: times.startTimeStr,
+        endTime: times.endTimeStr
       });
 
       if (onSuccess) {
@@ -124,7 +152,7 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
   };
 
   // Assign to new customer
-  const handleAssignNew = async (e: React.FormEvent) => {
+  const handleAssignNew = async (e: React.FormEvent, immediate: boolean = false) => {
     e.preventDefault();
     setError('');
 
@@ -138,10 +166,14 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
 
     try {
       setSubmittingNew(true);
+      const times = immediate ? { startTimeStr: undefined, endTimeStr: undefined } : computeAssignTimes();
+
       const res = await api.post(`/tables/${table.id}/assign`, {
         customerName: cleanName,
         customerPhone: cleanPhone || undefined,
-        playerCount: table.gameType === 'PS4' ? playerCount : 1
+        playerCount: table.gameType === 'PS4' ? playerCount : 1,
+        startTime: times.startTimeStr,
+        endTime: times.endTimeStr
       });
 
       if (onSuccess) {
@@ -245,6 +277,121 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
             </div>
           )}
 
+          {/* Game Timing & Duration Section */}
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5 font-mono">
+                <Clock className="h-3.5 w-3.5 text-slate-500" />
+                <span>Start Time (Defaults to Current Time)</span>
+              </label>
+              <span className="text-[10px] text-slate-400 font-mono">
+                {startTimePreset === 'now' ? 'Start now' : 'Custom start'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-5 gap-1.5">
+              {[
+                { id: 'now', label: 'Now' },
+                { id: '-15m', label: '-15m' },
+                { id: '-30m', label: '-30m' },
+                { id: '-1h', label: '-1h' },
+                { id: 'custom', label: 'Custom' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setStartTimePreset(item.id as any)}
+                  className={`py-1.5 px-1 rounded-lg text-xs font-bold transition-all border cursor-pointer text-center ${
+                    startTimePreset === item.id
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {startTimePreset === 'custom' && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <span className="text-xs font-semibold text-slate-600">Enter Start Time:</span>
+                <input
+                  type="time"
+                  value={customStartTime}
+                  onChange={(e) => setCustomStartTime(e.target.value)}
+                  className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+                />
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5 font-mono">
+                  <span>End Time / Duration (Optional)</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-6 gap-1.5">
+                {[
+                  { id: 'open', label: 'Live' },
+                  { id: '30m', label: '30m' },
+                  { id: '1h', label: '1h' },
+                  { id: '1.5h', label: '1.5h' },
+                  { id: '2h', label: '2h' },
+                  { id: 'custom', label: 'Custom' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setDurationPreset(item.id as any)}
+                    className={`py-1.5 px-1 rounded-lg text-xs font-bold transition-all border cursor-pointer text-center ${
+                      durationPreset === item.id
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {durationPreset === 'custom' && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="text-xs font-semibold text-slate-600">Enter End Time:</span>
+                  <input
+                    type="time"
+                    value={customEndTime}
+                    onChange={(e) => setCustomEndTime(e.target.value)}
+                    className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+              )}
+
+              {(() => {
+                const { durationMins } = computeAssignTimes();
+                let rate = table.ratePerHour || (table.gameType === 'MidSnooker' ? 220 : 160);
+                if (table.gameType === 'PS4') {
+                  rate = ps4Rate;
+                }
+
+                if (durationMins > 0) {
+                  const estimatedCost = Math.round((durationMins / 60) * rate);
+                  return (
+                    <div className="p-2 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between text-xs text-blue-950 font-mono">
+                      <span>Duration: <strong>{durationMins}m</strong></span>
+                      <span>Est. Cost: <strong className="text-blue-700">₹{estimatedCost.toFixed(2)}</strong></span>
+                    </div>
+                  );
+                }
+                return (
+                  <p className="text-[10px] text-slate-400 font-mono">
+                    Timer runs live until stopped by staff.
+                  </p>
+                );
+              })()}
+            </div>
+          </div>
+
           {/* SECTION 1: Existing / Registered Customer Search */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
@@ -311,23 +458,38 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={assigningId === cust.id}
-                        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 shadow-2xs group-hover:bg-blue-600 transition-all"
-                      >
-                        {assigningId === cust.id ? (
-                          <>
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                            <span>Starting...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-3 w-3 fill-white" />
-                            <span>Start Table</span>
-                          </>
-                        )}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAssignExisting(cust, true);
+                          }}
+                          disabled={assigningId === cust.id}
+                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg transition-all cursor-pointer"
+                          title="Start now with live timer"
+                        >
+                          Start Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAssignExisting(cust, false)}
+                          disabled={assigningId === cust.id}
+                          className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 shadow-2xs group-hover:bg-blue-600 transition-all cursor-pointer"
+                        >
+                          {assigningId === cust.id ? (
+                            <>
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <span>Starting...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3 w-3 fill-white" />
+                              <span>Start Table</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -348,7 +510,7 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
           </div>
 
           {/* SECTION 2: New Customer Form */}
-          <form onSubmit={handleAssignNew} className="space-y-3.5 bg-slate-50/60 p-4 rounded-xl border border-slate-200">
+          <form onSubmit={(e) => handleAssignNew(e, false)} className="space-y-3.5 bg-slate-50/60 p-4 rounded-xl border border-slate-200">
             <div className="flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-slate-600" />
               <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
@@ -393,24 +555,33 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
               </p>
             </div>
 
-            <button
-              type="submit"
-              disabled={submittingNew || !newName.trim()}
-              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
-            >
-              {submittingNew ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Assigning Table &amp; Starting Game...</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3.5 w-3.5 fill-white" />
-                  <span>Assign Table &amp; Start Game</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={submittingNew || !newName.trim()}
+                onClick={(e) => handleAssignNew(e, true)}
+                className="flex-1 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+              >
+                <span>Start Now</span>
+              </button>
+              <button
+                type="submit"
+                disabled={submittingNew || !newName.trim()}
+                className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {submittingNew ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Starting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-white" />
+                    <span>Assign &amp; Start</span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
         </div>
       </div>

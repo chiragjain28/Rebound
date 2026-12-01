@@ -45,7 +45,11 @@ import {
   ShoppingCart,
   ArrowRight,
   Info,
-  Trash2
+  Trash2,
+  Wallet,
+  Coins,
+  Banknote,
+  QrCode
 } from 'lucide-react';
 
 interface CustomerSummary {
@@ -55,6 +59,7 @@ interface CustomerSummary {
   lastName?: string;
   phone: string;
   createdAt?: string;
+  advanceBalance?: number;
 }
 
 interface VisitDetail {
@@ -64,6 +69,9 @@ interface VisitDetail {
   endTime?: string;
   totalBill: number;
   paidAmount?: number;
+  visitPaid?: number;
+  creditSettledAmount?: number;
+  totalCollected?: number;
   balanceDue?: number;
   gameCost: number;
   menuCost: number;
@@ -77,6 +85,7 @@ interface VisitDetail {
     startTime: string;
     endTime?: string;
     cost: number;
+    ratePerHour?: number;
   }[];
   orders: {
     id: number;
@@ -91,6 +100,7 @@ interface VisitDetail {
     id: number;
     amount: number;
     method: string;
+    type?: string;
     createdAt: string;
   }[];
   udhars: {
@@ -118,7 +128,29 @@ interface DayTimeline {
   totalDayPaid: number;
   dayUdharAdded: number;
   dayCreditAdded?: number;
+  dayCreditSettled?: number;
   visits: VisitDetail[];
+  creditSettlements?: {
+    id: number;
+    amount: number;
+    method: string;
+    timeStr: string;
+    visitId: string | null;
+    createdAt: string;
+  }[];
+}
+
+interface DebtSettlementItem {
+  id: number;
+  amount: number;
+  method: string;
+  date: string;
+  formattedDate: string;
+  timeStr: string;
+  visitId: string | null;
+  visitNumber: number | null;
+  context: string;
+  createdAt: string;
 }
 
 interface UdharBreakdownItem {
@@ -170,6 +202,7 @@ interface LegacySessionItem {
     startTime: string;
     endTime?: string;
     cost: number;
+    ratePerHour?: number;
     createdBy?: string;
   }[];
   payments: {
@@ -194,13 +227,46 @@ interface Customer360Data {
     lifetimePaid: number;
     currentUdharDue: number;
     currentCreditDue?: number;
+    advanceBalance?: number;
     previousUdharDue?: number;
     previousCreditDue?: number;
     unpaidUdharsBreakdown?: UdharBreakdownItem[];
     unpaidCreditsBreakdown?: UdharBreakdownItem[];
+    debtSettlementHistory?: DebtSettlementItem[];
+    totalCreditSettledLifetime?: number;
   };
   timeline: DayTimeline[];
   legacySessions?: LegacySessionItem[];
+}
+
+// Dynamic live cost calculation for in-progress table plays
+function getLivePlayCost(tp: {
+  cost: number;
+  startTime: string;
+  endTime?: string;
+  ratePerHour?: number;
+  gameType?: string;
+  playerCount?: number;
+}): number {
+  if (tp.endTime) {
+    return tp.cost;
+  }
+  const durationMinutes = Math.max(0, (Date.now() - new Date(tp.startTime).getTime()) / 60000);
+  if (durationMinutes < 1) {
+    return 0;
+  }
+  let rate = tp.ratePerHour;
+  if (!rate || rate <= 0) {
+    if (tp.gameType === 'PS4') {
+      const count = Math.max(1, Math.min(4, Math.floor(tp.playerCount || 1)));
+      rate = count === 1 ? 80 : count === 2 ? 150 : 200;
+    } else if (tp.gameType === 'MidSnooker') {
+      rate = 220;
+    } else {
+      rate = 160;
+    }
+  }
+  return Math.round((durationMinutes / 60) * rate);
 }
 
 function CustomerPageContent() {
@@ -231,6 +297,7 @@ function CustomerPageContent() {
   const [showAssignTableModal, setShowAssignTableModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [showUdharBreakdown, setShowUdharBreakdown] = useState(false);
+  const [udharModalTab, setUdharModalTab] = useState<'balances' | 'history'>('balances');
   const [showRegisterWalkinModal, setShowRegisterWalkinModal] = useState(false);
   const [registerWalkinTarget, setRegisterWalkinTarget] = useState<any | null>(null);
   const [paymentCloseModal, setPaymentCloseModal] = useState<{
@@ -246,6 +313,11 @@ function CustomerPageContent() {
   const [loadingTables, setLoadingTables] = useState(false);
   const [assigningTableId, setAssigningTableId] = useState<number | null>(null);
   const [ps4PlayerCount, setPs4PlayerCount] = useState<number>(1);
+  const [assignTableSelected, setAssignTableSelected] = useState<any | null>(null);
+  const [assignStartTimePreset, setAssignStartTimePreset] = useState<'now' | '-15m' | '-30m' | '-1h' | 'custom'>('now');
+  const [assignCustomStartTime, setAssignCustomStartTime] = useState<string>('');
+  const [assignDurationPreset, setAssignDurationPreset] = useState<'open' | '30m' | '1h' | '1.5h' | '2h' | 'custom'>('open');
+  const [assignCustomEndTime, setAssignCustomEndTime] = useState<string>('');
 
   // Ending table play & deleting state
   const [endingPlayId, setEndingPlayId] = useState<string | number | null>(null);
@@ -254,15 +326,74 @@ function CustomerPageContent() {
   const [settling, setSettling] = useState(false);
   const [closingVisit, setClosingVisit] = useState(false);
 
+  // Advance payment & wallet deposit states
+  const [showAdvanceModal, setShowAdvanceModal] = useState(false);
+  const [advanceInputAmount, setAdvanceInputAmount] = useState('');
+  const [advanceInputMethod, setAdvanceInputMethod] = useState<'Cash' | 'UPI'>('Cash');
+  const [advanceNotes, setAdvanceNotes] = useState('');
+  const [advanceSubmitting, setAdvanceSubmitting] = useState(false);
+  const [applyingAdvanceBalance, setApplyingAdvanceBalance] = useState(false);
+  const [closingWithSurplus, setClosingWithSurplus] = useState(false);
+
   // Table play Transfer & Split modal targets
   const [transferTargetPlay, setTransferTargetPlay] = useState<any | null>(null);
   const [splitTargetPlay, setSplitTargetPlay] = useState<any | null>(null);
 
-  // Live timer tick for active plays
+  // Live timer tick for active plays (updates elapsed minutes and running cost in real time)
   const [timerTick, setTimerTick] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => setTimerTick(t => t + 1), 30000);
+    const timer = setInterval(() => setTimerTick(t => t + 1), 5000);
     return () => clearInterval(timer);
+  }, []);
+
+  // Ephemeral calculation for live table plays: calculated on click, appears for 1 second, then auto disappears
+  const [flashCalculatedCosts, setFlashCalculatedCosts] = useState<Record<string | number, number>>({});
+  const flashTimersRef = useRef<Record<string | number, NodeJS.Timeout>>({});
+
+  const handleCalculatePlayCost = (tp: {
+    id: string | number;
+    startTime: string;
+    ratePerHour?: number;
+    gameType?: string;
+    playerCount?: number;
+  }) => {
+    // Clear any active timeout for this play
+    if (flashTimersRef.current[tp.id]) {
+      clearTimeout(flashTimersRef.current[tp.id]);
+    }
+
+    // Calculate at the exact moment the button is clicked according to elapsed time
+    const durationMinutes = Math.max(0, (Date.now() - new Date(tp.startTime).getTime()) / 60000);
+    let rate = tp.ratePerHour;
+    if (!rate || rate <= 0) {
+      if (tp.gameType === 'PS4') {
+        const count = Math.max(1, Math.min(4, Math.floor(tp.playerCount || 1)));
+        rate = count === 1 ? 80 : count === 2 ? 150 : 200;
+      } else if (tp.gameType === 'MidSnooker') {
+        rate = 220;
+      } else {
+        rate = 160;
+      }
+    }
+    const computedCost = durationMinutes < 1 ? 0 : Math.round((durationMinutes / 60) * rate);
+
+    setFlashCalculatedCosts(prev => ({ ...prev, [tp.id]: computedCost }));
+
+    // Auto disappear after 1 second
+    flashTimersRef.current[tp.id] = setTimeout(() => {
+      setFlashCalculatedCosts(prev => {
+        const next = { ...prev };
+        delete next[tp.id];
+        return next;
+      });
+      delete flashTimersRef.current[tp.id];
+    }, 1000);
+  };
+
+  useEffect(() => {
+    return () => {
+      Object.values(flashTimersRef.current).forEach(clearTimeout);
+    };
   }, []);
 
   // Fetch all customers for directory
@@ -322,8 +453,64 @@ function CustomerPageContent() {
     }
   };
 
+  // Helper to compute ISO start and end timestamps based on user selection
+  const computeAssignTimes = () => {
+    const now = new Date();
+    let start = new Date(now);
+
+    if (assignStartTimePreset === '-15m') {
+      start = new Date(now.getTime() - 15 * 60000);
+    } else if (assignStartTimePreset === '-30m') {
+      start = new Date(now.getTime() - 30 * 60000);
+    } else if (assignStartTimePreset === '-1h') {
+      start = new Date(now.getTime() - 60 * 60000);
+    } else if (assignStartTimePreset === 'custom' && assignCustomStartTime) {
+      const [hh, mm] = assignCustomStartTime.split(':').map(Number);
+      if (!isNaN(hh) && !isNaN(mm)) {
+        start.setHours(hh, mm, 0, 0);
+      }
+    }
+
+    let end: Date | null = null;
+    let durationMins = 0;
+    if (assignDurationPreset === '30m') {
+      durationMins = 30;
+      end = new Date(start.getTime() + 30 * 60000);
+    } else if (assignDurationPreset === '1h') {
+      durationMins = 60;
+      end = new Date(start.getTime() + 60 * 60000);
+    } else if (assignDurationPreset === '1.5h') {
+      durationMins = 90;
+      end = new Date(start.getTime() + 90 * 60000);
+    } else if (assignDurationPreset === '2h') {
+      durationMins = 120;
+      end = new Date(start.getTime() + 120 * 60000);
+    } else if (assignDurationPreset === 'custom' && assignCustomEndTime) {
+      const [hh, mm] = assignCustomEndTime.split(':').map(Number);
+      if (!isNaN(hh) && !isNaN(mm)) {
+        end = new Date(start);
+        end.setHours(hh, mm, 0, 0);
+        if (end.getTime() <= start.getTime()) {
+          end.setDate(end.getDate() + 1);
+        }
+        durationMins = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60000));
+      }
+    }
+
+    return {
+      startTimeStr: assignStartTimePreset === 'now' ? undefined : start.toISOString(),
+      endTimeStr: end ? end.toISOString() : undefined,
+      durationMins
+    };
+  };
+
   // Assign Table to this Customer
-  const handleAssignTableToCustomer = async (tableId: number, playerCount: number = 1) => {
+  const handleAssignTableToCustomer = async (
+    tableId: number,
+    playerCount: number = 1,
+    customStart?: string,
+    customEnd?: string
+  ) => {
     if (!customerData) return;
     try {
       setAssigningTableId(tableId);
@@ -331,9 +518,12 @@ function CustomerPageContent() {
         customerId: customerData.customer.id,
         customerName: customerData.customer.name,
         customerPhone: customerData.customer.phone,
-        playerCount
+        playerCount,
+        startTime: customStart || undefined,
+        endTime: customEnd || undefined
       });
       setShowAssignTableModal(false);
+      setAssignTableSelected(null);
       await loadCustomerHistory(customerData.customer.phone || String(customerData.customer.id));
     } catch (err: any) {
       alert(err.message || 'Failed to assign table');
@@ -483,6 +673,101 @@ function CustomerPageContent() {
       alert(err.message || 'Failed to close visit');
     } finally {
       setClosingVisit(false);
+    }
+  };
+
+  // Open Add Advance Modal
+  const handleOpenAddAdvance = () => {
+    if (!customerData) return;
+    setAdvanceInputAmount('');
+    setAdvanceInputMethod('Cash');
+    setAdvanceNotes('');
+    setShowAdvanceModal(true);
+  };
+
+  // Submit Upfront Advance Payment
+  const handleSubmitAdvancePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerData) return;
+    const numAmt = parseFloat(advanceInputAmount);
+    if (isNaN(numAmt) || numAmt <= 0) {
+      alert('Please enter a valid advance payment amount (greater than 0).');
+      return;
+    }
+
+    try {
+      setAdvanceSubmitting(true);
+      // Check if an active visit already exists
+      const currentActive = customerData.timeline
+        .flatMap(d => d.visits)
+        .find(v => v.status === 'active');
+
+      if (!currentActive) {
+        // Record advance deposit directly onto customer's pre-paid wallet (auto-settles any udhar first)
+        await api.post(`/customers/${customerData.customer.id}/advance`, {
+          amount: numAmt,
+          method: advanceInputMethod,
+          notes: advanceNotes || 'Pre-paid wallet deposit'
+        });
+      } else {
+        // Record advance payment on active visit (auto-settles any past udhar first, remainder funds visit)
+        await api.post(`/visits/${currentActive.id}/advance`, {
+          amount: numAmt,
+          method: advanceInputMethod,
+          notes: advanceNotes || 'Upfront advance payment'
+        });
+      }
+
+      setShowAdvanceModal(false);
+      if (selectedPhone) {
+        await loadCustomerHistory(selectedPhone);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to record advance payment');
+    } finally {
+      setAdvanceSubmitting(false);
+    }
+  };
+
+  // Apply available Customer Advance Balance (Wallet Deposit) to selected active visit
+  const handleApplyAdvanceBalance = async () => {
+    if (!customerData || !selectedVisit) return;
+    try {
+      setApplyingAdvanceBalance(true);
+      await api.post(`/visits/${selectedVisit.id}/apply-advance-balance`, {});
+      if (selectedPhone) {
+        await loadCustomerHistory(selectedPhone);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to apply advance balance');
+    } finally {
+      setApplyingAdvanceBalance(false);
+    }
+  };
+
+  // Close active visit handling surplus advance (Change refund vs. Save to next visit wallet)
+  const handleCloseVisitWithSurplus = async (sessionId: string, surplusAction: 'refund' | 'carry_forward', surplusAmount: number) => {
+    const confirmMsg = surplusAction === 'refund'
+      ? `Refund ₹${surplusAmount.toFixed(2)} cash change on the spot to ${customerData?.customer.name} and close this visit?`
+      : `Save ₹${surplusAmount.toFixed(2)} surplus to ${customerData?.customer.name}'s wallet as pre-paid advance balance for their next visit and close this visit?`;
+
+    if (!confirm(confirmMsg)) return;
+
+    try {
+      setClosingWithSurplus(true);
+      await api.post(`/visits/${sessionId}/close`, {
+        surplusAction,
+        notes: surplusAction === 'refund'
+          ? `Visit closed with on-the-spot cash change refund of ₹${surplusAmount.toFixed(2)}`
+          : `Visit closed with ₹${surplusAmount.toFixed(2)} surplus credited to customer advance balance for next visit`
+      });
+      if (selectedPhone) {
+        await loadCustomerHistory(selectedPhone);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to close visit with surplus');
+    } finally {
+      setClosingWithSurplus(false);
     }
   };
 
@@ -641,7 +926,7 @@ function CustomerPageContent() {
   const displayTablePlays = selectedVisit ? selectedVisit.tablePlays : [];
   const displayOrders = selectedVisit ? selectedVisit.orders : [];
   const displayCafeSubtotal = displayOrders.reduce((sum, o) => sum + o.total, 0);
-  const displayGameSubtotal = displayTablePlays.reduce((sum, tp) => sum + tp.cost, 0);
+  const displayGameSubtotal = displayTablePlays.reduce((sum, tp) => sum + getLivePlayCost(tp), 0);
 
   // Group orders by category for category-wise vertical bill lines (e.g. Cigarettes, Cafe, etc.)
   const ordersByCategory = displayOrders.reduce((acc: Record<string, number>, order) => {
@@ -657,7 +942,7 @@ function CustomerPageContent() {
     const vPaid = v.payments.reduce((pSum, p) => pSum + (p.amount || 0), 0);
     return sum + vPaid;
   }, 0);
-  const dayGameSubtotal = currentVisits.flatMap(v => v.tablePlays).reduce((sum, tp) => sum + tp.cost, 0);
+  const dayGameSubtotal = currentVisits.flatMap(v => v.tablePlays).reduce((sum, tp) => sum + getLivePlayCost(tp), 0);
   const dayCafeSubtotal = currentVisits.flatMap(v => v.orders).reduce((sum, o) => sum + o.total, 0);
 
   // Active visit bill & balance specifically for payment & closing
@@ -666,15 +951,44 @@ function CustomerPageContent() {
   const activeVisitBalanceDue = Math.max(0, activeVisitTotalBilled - activeVisitTotalPaid);
 
   // Selected visit bill & balance specifically for the selected visit
-  const selectedVisitTotal = selectedVisit ? selectedVisit.totalBill : 0;
-  const selectedVisitPaid = selectedVisit ? selectedVisit.payments.reduce((sum, p) => sum + (p.amount || 0), 0) : 0;
-  const selectedVisitBalanceDue = Math.max(0, selectedVisitTotal - selectedVisitPaid);
+  // For active visit: computed dynamically from running tables and cafe orders
+  // For closed visit: use the authoritative totals and balanceDue from the database
+  const selectedVisitTotal = selectedVisit
+    ? (isSelectedVisitActive 
+        ? (displayCafeSubtotal + displayGameSubtotal + (selectedVisit.customAmount || 0)) 
+        : (typeof selectedVisit.totalBill === 'number' ? selectedVisit.totalBill : (displayCafeSubtotal + displayGameSubtotal + (selectedVisit.customAmount || 0))))
+    : 0;
+
+  const selectedVisitPaid = selectedVisit
+    ? (isSelectedVisitActive
+        ? selectedVisit.payments
+            .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+            .reduce((sum, p) => sum + (p.amount || 0), 0)
+        : (typeof selectedVisit.paidAmount === 'number'
+            ? selectedVisit.paidAmount
+            : selectedVisit.payments
+                .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+                .reduce((sum, p) => sum + (p.amount || 0), 0)))
+    : 0;
+
+  const selectedVisitBalanceDue = selectedVisit
+    ? (isSelectedVisitActive
+        ? Math.max(0, selectedVisitTotal - selectedVisitPaid)
+        : (typeof selectedVisit.balanceDue === 'number'
+            ? selectedVisit.balanceDue
+            : Math.max(0, selectedVisitTotal - selectedVisitPaid)))
+    : 0;
+
+  const selectedVisitSurplusAdvance = isSelectedVisitActive
+    ? Math.max(0, Math.round((selectedVisitPaid - selectedVisitTotal) * 100) / 100)
+    : 0;
+
+  const customerAdvanceWalletBalance = customerData?.customer?.advanceBalance || 0;
 
   // Unpaid balance from prior visits on this date (transferred forward into this visit)
-  const priorVisitsTodayUnpaid = selectedVisitIndex > 0
+  const priorVisitsTodayUnpaid = (isSelectedVisitActive && selectedVisitIndex > 0)
     ? currentVisits.slice(0, selectedVisitIndex).reduce((sum, pv) => {
-        const pvPaid = pv.payments.reduce((pSum, p) => pSum + (p.amount || 0), 0);
-        return sum + Math.max(0, pv.totalBill - pvPaid);
+        return sum + (typeof pv.balanceDue === 'number' ? pv.balanceDue : 0);
       }, 0)
     : 0;
 
@@ -683,15 +997,21 @@ function CustomerPageContent() {
   const visitTotalPayable = selectedVisitTotal + totalCarriedForwardToThisVisit;
   const visitNetBalanceDue = Math.max(0, visitTotalPayable - selectedVisitPaid);
 
-  // Outstanding Udhar from visits OTHER than this selected visit (avoids double-counting if selected visit is closed)
-  const otherVisitsCreditRecords = (customerData?.customer?.unpaidCreditsBreakdown || []).filter(
-    (cr: any) => cr.visitId !== selectedVisit?.id
-  );
-  const selectedVisitPreviousCreditDue = otherVisitsCreditRecords.reduce(
-    (sum: number, cr: any) => sum + (cr.due ?? (cr.amount - (cr.settledAmount || 0))),
-    0
-  );
-  const selectedVisitGrandTotal = Math.round((selectedVisitBalanceDue + selectedVisitPreviousCreditDue) * 100) / 100;
+  // Outstanding Udhar from visits PRIOR to this selected visit:
+  // - On a closed / historical visit: NEVER inject other visits' debts into this visit's receipt (0)
+  // - On an active visit: ONLY include unpaid debts created strictly BEFORE this active visit started
+  const selectedVisitPreviousCreditDue = isSelectedVisitActive
+    ? (customerData?.customer?.unpaidCreditsBreakdown || [])
+        .filter((cr: any) => {
+          if (cr.visitId === selectedVisit?.id) return false;
+          if (!cr.createdAt || !selectedVisit?.startTime) return true;
+          return new Date(cr.createdAt).getTime() <= new Date(selectedVisit.startTime).getTime();
+        })
+        .reduce((sum: number, cr: any) => sum + (cr.due ?? (cr.amount - (cr.settledAmount || 0))), 0)
+    : 0;
+
+  const visitDueAfterWallet = Math.max(0, Math.round((selectedVisitBalanceDue - (isSelectedVisitActive ? customerAdvanceWalletBalance : 0)) * 100) / 100);
+  const selectedVisitGrandTotal = Math.round((visitDueAfterWallet + selectedVisitPreviousCreditDue) * 100) / 100;
 
   // Previous Days Outstanding Credit (Udhar accumulated from prior visits)
   const previousDaysOutstanding = typeof customerData?.customer?.previousUdharDue === 'number'
@@ -863,6 +1183,12 @@ function CustomerPageContent() {
                         ) : (
                           <span className="text-[11px] font-mono text-slate-400">
                             #CUST-{String(customerData.customer.id).padStart(3, '0')}
+                          </span>
+                        )}
+                        {customerAdvanceWalletBalance > 0 && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs font-mono">
+                            <Wallet className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Advance Balance: ₹{customerAdvanceWalletBalance.toFixed(2)}</span>
                           </span>
                         )}
                       </div>
@@ -1094,54 +1420,67 @@ function CustomerPageContent() {
                         <span className="text-[10px] font-bold uppercase tracking-wider block font-mono">
                           Outstanding Balance
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowUdharBreakdown(true)}
-                          className={`w-5 h-5 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                            customerData.customer.currentUdharDue > 0
-                              ? 'bg-rose-200/80 hover:bg-rose-300 text-rose-900'
-                              : 'bg-emerald-200/80 hover:bg-emerald-300 text-emerald-900'
-                          }`}
-                          title="Click (i) to view dates breakdown of unpaid balance"
-                        >
-                          <Info className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                       <span className={`text-xl font-black mt-1 block font-display ${
                         customerData.customer.currentUdharDue > 0 ? 'text-rose-700' : 'text-emerald-700'
                       }`}>
                         ₹{customerData.customer.currentUdharDue.toFixed(2)}
                       </span>
+                      {customerAdvanceWalletBalance > 0 && (
+                        <div className="mt-1 pt-1 border-t border-emerald-200/60 flex items-center justify-between text-[10px] text-emerald-800 font-mono font-bold">
+                          <span>Wallet Deposit:</span>
+                          <span>+₹{customerAdvanceWalletBalance.toFixed(2)}</span>
+                        </div>
+                      )}
                     </div>
                     {customerData.customer.currentUdharDue > 0 ? (
-                      <div className="mt-2 flex items-center gap-1.5">
+                      <div className="mt-2 flex items-center gap-1.5 flex-wrap">
                         <button
                           onClick={() => setShowSettleModal(true)}
-                          className="flex-1 py-1 px-2.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[10px] font-bold shadow-2xs transition-all text-center cursor-pointer"
+                          className="flex-1 min-w-[90px] py-1 px-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[10px] font-bold shadow-2xs transition-all text-center cursor-pointer"
                         >
                           Settle Balance →
                         </button>
                         <button
                           type="button"
-                          onClick={() => setShowUdharBreakdown(true)}
+                          onClick={() => {
+                            setUdharModalTab('balances');
+                            setShowUdharBreakdown(true);
+                          }}
                           className="py-1 px-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300/80 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer flex items-center gap-1"
                           title="View dates and visits breakdown"
                         >
                           <Info className="w-3 h-3" />
                           <span>Breakdown</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUdharModalTab('history');
+                            setShowUdharBreakdown(true);
+                          }}
+                          className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300/80 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer flex items-center gap-1"
+                          title="View Debt Settlement History"
+                        >
+                          <Clock className="w-3 h-3" />
+                          <span>History</span>
+                        </button>
                       </div>
                     ) : (
-                      <div className="mt-2 flex items-center justify-between">
+                      <div className="mt-2 flex items-center justify-between flex-wrap gap-2">
                         <span className="text-[10px] text-emerald-700 font-bold block">
                           ✓ All Clear (Zero Balance)
                         </span>
                         <button
                           type="button"
-                          onClick={() => setShowUdharBreakdown(true)}
-                          className="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer"
+                          onClick={() => {
+                            setUdharModalTab('history');
+                            setShowUdharBreakdown(true);
+                          }}
+                          className="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer flex items-center gap-1"
                         >
-                          Details
+                          <Clock className="w-3 h-3" />
+                          <span>Settlement History</span>
                         </button>
                       </div>
                     )}
@@ -1261,8 +1600,23 @@ function CustomerPageContent() {
                 {/* Direct Action Buttons */}
                 <div className="flex items-center gap-2.5">
                   <button
+                    onClick={handleOpenAddAdvance}
+                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer"
+                    title="Record upfront advance payment / deposit from customer"
+                  >
+                    <Coins className="w-4 h-4 text-emerald-200" />
+                    <span>+ Add Advance</span>
+                  </button>
+
+                  <button
                     onClick={() => {
                       loadFloorTables();
+                      setAssignTableSelected(null);
+                      setAssignStartTimePreset('now');
+                      setAssignCustomStartTime('');
+                      setAssignDurationPreset('open');
+                      setAssignCustomEndTime('');
+                      setPs4PlayerCount(1);
                       setShowAssignTableModal(true);
                     }}
                     className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer"
@@ -1421,8 +1775,9 @@ function CustomerPageContent() {
                               <div className="space-y-2.5">
                                 {displayTablePlays.map((tp) => {
                                   const isLive = !tp.endTime;
-                                  const elapsedMins = Math.floor(
-                                    (Date.now() - new Date(tp.startTime).getTime()) / (1000 * 60)
+                                  const elapsedMins = Math.max(
+                                    0,
+                                    Math.floor((Date.now() - new Date(tp.startTime).getTime()) / (1000 * 60))
                                   );
 
                                   return (
@@ -1472,17 +1827,44 @@ function CustomerPageContent() {
                                       {/* Right Info & Actions: Cost, Duration, Stop (if live), Trash Icon */}
                                       <div className="flex items-center gap-3 shrink-0">
                                         <div className="text-right">
-                                          <span className="text-base font-extrabold text-slate-900 font-display block leading-tight">
-                                            ₹{tp.cost.toFixed(2)}
-                                          </span>
                                           {isLive ? (
-                                            <span className="text-[10px] text-blue-700 font-bold font-mono">
-                                              ⏱ {elapsedMins} mins elapsed
-                                            </span>
+                                            <div className="flex flex-col items-end">
+                                              {/* Prominent Live Timer */}
+                                              <div className="flex items-center gap-1.5 text-sm font-extrabold font-mono text-blue-900 bg-blue-100/60 px-2 py-0.5 rounded-md border border-blue-200/60">
+                                                <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                                <span>
+                                                  {elapsedMins >= 60
+                                                    ? `${Math.floor(elapsedMins / 60)}h ${elapsedMins % 60}m`
+                                                    : `${elapsedMins} mins`}
+                                                </span>
+                                              </div>
+
+                                              {/* On-Demand Calculate Button & 1-Second Ephemeral Amount */}
+                                              <div className="flex items-center justify-end gap-1.5 mt-1 min-h-[22px]">
+                                                {flashCalculatedCosts[tp.id] !== undefined && (
+                                                  <span className="font-mono text-xs font-black text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-md border border-emerald-300 shadow-2xs animate-in fade-in zoom-in-95 duration-100">
+                                                    ₹{flashCalculatedCosts[tp.id].toFixed(2)}
+                                                  </span>
+                                                )}
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleCalculatePlayCost(tp)}
+                                                  className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-800 border border-slate-200 hover:border-blue-300 text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+                                                  title="Calculate and show current accrued amount"
+                                                >
+                                                  <span>Show Amount</span>
+                                                </button>
+                                              </div>
+                                            </div>
                                           ) : (
-                                            <span className="text-[10px] text-slate-400 font-mono">
-                                              {Math.max(1, Math.round((new Date(tp.endTime!).getTime() - new Date(tp.startTime).getTime()) / 60000))} mins
-                                            </span>
+                                            <div className="flex flex-col items-end">
+                                              <span className="text-base font-extrabold text-slate-900 font-display block leading-tight">
+                                                ₹{tp.cost ? tp.cost.toFixed(2) : getLivePlayCost(tp).toFixed(2)}
+                                              </span>
+                                              <span className="text-[10px] text-slate-400 font-mono">
+                                                {Math.max(1, Math.round((new Date(tp.endTime!).getTime() - new Date(tp.startTime).getTime()) / 60000))} mins
+                                              </span>
+                                            </div>
                                           )}
                                         </div>
 
@@ -1660,6 +2042,7 @@ function CustomerPageContent() {
                           {(() => {
                             const customerCreditDue = selectedVisitPreviousCreditDue;
                             const grandTotalCollectible = selectedVisitGrandTotal;
+                            const isWalletCoveringVisit = isSelectedVisitActive && customerAdvanceWalletBalance >= selectedVisitBalanceDue;
 
                             return (
                               <div className="space-y-1.5 py-1 text-xs">
@@ -1681,24 +2064,67 @@ function CustomerPageContent() {
                                   <span className="font-mono text-sm font-extrabold text-slate-900">₹{selectedVisitTotal.toFixed(2)}</span>
                                 </div>
 
-                                {/* 4. Advance Paid Today (Only shown if payment was already made earlier in the visit) */}
+                                {/* 4. Amount Paid */}
                                 {selectedVisitPaid > 0 && (
                                   <div className="flex items-center justify-between py-1 text-emerald-700 font-bold border-b border-slate-100">
-                                    <span>Advance Paid Today:</span>
+                                    <span>{isSelectedVisitActive ? 'Advance Paid Today:' : 'Amount Paid:'}</span>
                                     <span className="font-mono text-sm font-extrabold text-emerald-700">-₹{selectedVisitPaid.toFixed(2)}</span>
                                   </div>
                                 )}
 
-                                {/* 5. Remaining for this visit (Only shown if advance was paid) */}
-                                {selectedVisitPaid > 0 && (
+                                {/* 4c. Paid towards Past Udhar (Credit Settlement) */}
+                                {Boolean(selectedVisit?.creditSettledAmount && selectedVisit.creditSettledAmount > 0) && (
+                                  <div className="flex items-center justify-between py-1 text-blue-700 font-semibold border-b border-slate-100">
+                                    <span>Paid towards Past Udhar (Debt):</span>
+                                    <span className="font-mono text-sm font-bold text-blue-700">₹{selectedVisit.creditSettledAmount.toFixed(2)}</span>
+                                  </div>
+                                )}
+
+                                {/* 4d. Total Cash/UPI Collected at Counter */}
+                                {Boolean(selectedVisit?.creditSettledAmount && selectedVisit.creditSettledAmount > 0) && (
+                                  <div className="flex items-center justify-between py-1.5 px-2.5 rounded-lg bg-blue-50/70 text-blue-900 font-bold border border-blue-200">
+                                    <span className="text-xs">Total Collected at Counter:</span>
+                                    <span className="font-mono text-sm font-black text-blue-900">₹{((selectedVisitPaid || 0) + (selectedVisit.creditSettledAmount || 0)).toFixed(2)}</span>
+                                  </div>
+                                )}
+
+                                {/* 4e. Available Wallet Deposit Auto-deducted on close */}
+                                {isSelectedVisitActive && customerAdvanceWalletBalance > 0 && selectedVisitBalanceDue > 0 && (
+                                  <div className="flex items-center justify-between py-1 text-emerald-700 font-medium border-b border-slate-100 text-xs">
+                                    <span className="flex items-center gap-1">
+                                      <Wallet className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>Pre-paid Wallet (Auto-deducted on close):</span>
+                                    </span>
+                                    <span className="font-mono font-bold text-emerald-700">-₹{Math.min(selectedVisitBalanceDue, customerAdvanceWalletBalance).toFixed(2)}</span>
+                                  </div>
+                                )}
+
+                                {/* 4b. Surplus Advance (Change Due to Customer) */}
+                                {selectedVisitSurplusAdvance > 0 && (
+                                  <div className="flex items-center justify-between py-1.5 px-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-bold">
+                                    <span className="flex items-center gap-1.5">
+                                      <Coins className="w-4 h-4 text-amber-600" />
+                                      <span>Surplus Advance (Change Due):</span>
+                                    </span>
+                                    <span className="font-mono text-sm font-black text-amber-700">₹{selectedVisitSurplusAdvance.toFixed(2)}</span>
+                                  </div>
+                                )}
+
+                                {/* 5. Remaining for this visit */}
+                                {!isSelectedVisitActive && selectedVisitBalanceDue === 0 ? (
+                                  <div className="flex items-center justify-between py-1 text-emerald-700 font-semibold border-b border-slate-100">
+                                    <span>Visit Balance:</span>
+                                    <span className="font-mono text-sm font-bold text-emerald-700">₹0.00 (Paid in Full)</span>
+                                  </div>
+                                ) : (selectedVisitPaid > 0 && selectedVisitSurplusAdvance === 0) ? (
                                   <div className="flex items-center justify-between py-1 text-slate-700 font-semibold border-b border-slate-100">
                                     <span>Remaining Visit Bill:</span>
                                     <span className="font-mono text-sm font-bold text-slate-900">₹{selectedVisitBalanceDue.toFixed(2)}</span>
                                   </div>
-                                )}
+                                ) : null}
 
-                                {/* 6. Previous Udhar / Credit (Only shown if customer owes past credit from other visits) */}
-                                {customerCreditDue > 0 && (
+                                {/* 6. Previous Udhar / Credit (ONLY shown for active visit when customer owes past credit from prior visits) */}
+                                {isSelectedVisitActive && customerCreditDue > 0 && (
                                   <div className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900">
                                     <span className="font-medium">+ Previous Outstanding Udhar (Credit):</span>
                                     <span className="font-mono text-sm font-bold text-amber-900">+₹{customerCreditDue.toFixed(2)}</span>
@@ -1709,30 +2135,153 @@ function CustomerPageContent() {
                                 <div className="flex items-center justify-between py-2.5 px-3 bg-slate-50 rounded-xl border border-slate-200 mt-2">
                                   <div className="flex flex-col">
                                     <span className="text-[11px] font-bold uppercase tracking-wider font-mono text-slate-600">
-                                      {customerCreditDue > 0 ? "Total to Collect (Visit + Udhar):" : (selectedVisitBalanceDue > 0 ? "Remaining Balance to Pay:" : "Final Balance:")}
+                                      {!isSelectedVisitActive && selectedVisitBalanceDue === 0
+                                        ? "Final Balance:"
+                                        : !isSelectedVisitActive
+                                        ? "Unpaid Balance (Recorded to Udhar):"
+                                        : selectedVisitSurplusAdvance > 0
+                                        ? "Surplus Change Due to Customer:"
+                                        : (isSelectedVisitActive && isWalletCoveringVisit && customerCreditDue > 0)
+                                        ? "Total to Collect (Outstanding Udhar):"
+                                        : (isSelectedVisitActive && customerCreditDue > 0)
+                                        ? "Total to Collect (Visit + Udhar):"
+                                        : (isSelectedVisitActive && isWalletCoveringVisit)
+                                        ? "Total to Collect:"
+                                        : selectedVisitBalanceDue > 0
+                                        ? "Remaining Balance to Pay:"
+                                        : "Final Balance:"}
                                     </span>
-                                    {customerCreditDue > 0 && (
-                                      <span className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                        ₹{selectedVisitBalanceDue.toFixed(2)} visit + ₹{customerCreditDue.toFixed(2)} previous udhar
+                                    {selectedVisitSurplusAdvance > 0 ? (
+                                      <span className="text-[11px] text-amber-700 font-mono mt-0.5">
+                                        ₹{selectedVisitPaid.toFixed(2)} advance paid - ₹{selectedVisitTotal.toFixed(2)} bill
                                       </span>
-                                    )}
+                                    ) : (isSelectedVisitActive && isWalletCoveringVisit && customerCreditDue > 0) ? (
+                                      <span className="text-[11px] text-slate-500 font-mono mt-0.5">
+                                        ₹{customerCreditDue.toFixed(2)} previous udhar (Visit bill ₹{selectedVisitBalanceDue.toFixed(2)} covered by wallet)
+                                      </span>
+                                    ) : (isSelectedVisitActive && customerCreditDue > 0) ? (
+                                      <span className="text-[11px] text-slate-500 font-mono mt-0.5">
+                                        {customerAdvanceWalletBalance > 0
+                                          ? `₹${visitDueAfterWallet.toFixed(2)} visit (₹${customerAdvanceWalletBalance.toFixed(2)} from wallet) + ₹${customerCreditDue.toFixed(2)} previous udhar`
+                                          : `₹${selectedVisitBalanceDue.toFixed(2)} visit + ₹${customerCreditDue.toFixed(2)} previous udhar`}
+                                      </span>
+                                    ) : (isSelectedVisitActive && isWalletCoveringVisit && selectedVisitBalanceDue > 0) ? (
+                                      <span className="text-[11px] text-emerald-700 font-mono mt-0.5">
+                                        Visit bill (₹{selectedVisitBalanceDue.toFixed(2)}) fully covered by pre-paid wallet
+                                      </span>
+                                    ) : (isSelectedVisitActive && customerAdvanceWalletBalance > 0 && selectedVisitBalanceDue > 0) ? (
+                                      <span className="text-[11px] text-slate-500 font-mono mt-0.5">
+                                        ₹{selectedVisitBalanceDue.toFixed(2)} total bill - ₹{customerAdvanceWalletBalance.toFixed(2)} wallet deposit
+                                      </span>
+                                    ) : null}
                                   </div>
-                                  <span className={`font-mono text-xl font-black ${customerCreditDue > 0 ? "text-slate-900" : (selectedVisitBalanceDue > 0 ? "text-rose-700" : "text-emerald-700")}`}>
-                                    ₹{(customerCreditDue > 0 ? grandTotalCollectible : selectedVisitBalanceDue).toFixed(2)}
+                                  <span className={`font-mono text-xl font-black ${
+                                    (!isSelectedVisitActive && selectedVisitBalanceDue === 0)
+                                      ? "text-emerald-700"
+                                      : selectedVisitSurplusAdvance > 0
+                                      ? "text-amber-700"
+                                      : (isSelectedVisitActive && isWalletCoveringVisit && customerCreditDue > 0)
+                                      ? "text-slate-900"
+                                      : (isSelectedVisitActive && customerCreditDue > 0)
+                                      ? "text-slate-900"
+                                      : (isSelectedVisitActive && isWalletCoveringVisit)
+                                      ? "text-emerald-700"
+                                      : selectedVisitBalanceDue > 0
+                                      ? "text-rose-700"
+                                      : "text-emerald-700"
+                                  }`}>
+                                    ₹{((!isSelectedVisitActive && selectedVisitBalanceDue === 0)
+                                      ? 0
+                                      : selectedVisitSurplusAdvance > 0
+                                      ? selectedVisitSurplusAdvance
+                                      : (isSelectedVisitActive && isWalletCoveringVisit && customerCreditDue > 0)
+                                      ? grandTotalCollectible
+                                      : (isSelectedVisitActive && customerCreditDue > 0)
+                                      ? grandTotalCollectible
+                                      : (isSelectedVisitActive && isWalletCoveringVisit)
+                                      ? 0
+                                      : visitDueAfterWallet
+                                    ).toFixed(2)}
                                   </span>
                                 </div>
                               </div>
                             );
                           })()}
 
+                          {/* WALLET DEPOSIT NOTICE: Customer's wallet balance auto-deducts on checkout */}
+                          {customerAdvanceWalletBalance > 0 && isSelectedVisitActive && (
+                            <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center justify-between gap-2.5 animate-in fade-in">
+                              <div className="flex items-center gap-2 text-xs text-emerald-900">
+                                <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
+                                <div>
+                                  <span className="font-bold">₹{customerAdvanceWalletBalance.toFixed(2)} Available in Pre-paid Wallet.</span>
+                                  <span className="text-[11px] text-emerald-700 block">Automatically deducts from this bill on settlement and at 2:00 AM auto-close.</span>
+                                </div>
+                              </div>
+                              <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-[10px] font-mono font-bold border border-emerald-300">
+                                Auto-applied
+                              </span>
+                            </div>
+                          )}
+
                           {/* FULL PAYMENT & PARTIAL PAYMENT ACTION BUTTONS */}
                           {(() => {
                             const customerCreditDue = selectedVisitPreviousCreditDue;
+                            const isWalletCoveringVisit = isSelectedVisitActive && customerAdvanceWalletBalance >= selectedVisitBalanceDue;
+                            const effectiveVisitDue = Math.max(0, Math.round((selectedVisitBalanceDue - (isSelectedVisitActive ? customerAdvanceWalletBalance : 0)) * 100) / 100);
                             const grandTotalCollectible = selectedVisitGrandTotal;
 
                             return isSelectedVisitActive ? (
                               <div className="pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                {selectedVisitBalanceDue > 0 ? (
+                                {isWalletCoveringVisit ? (
+                                  /* Case 1: Pre-paid wallet covers the visit bill completely. Hide Pay Visit Only and Custom Amount. */
+                                  <div className="flex items-center gap-2.5 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCloseVisit(selectedVisit.id, 0, selectedVisitNumber)}
+                                      disabled={closingVisit}
+                                      className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center gap-2"
+                                    >
+                                      <Check className="w-4 h-4 text-emerald-400" />
+                                      <span>
+                                        {closingVisit
+                                          ? 'Closing...'
+                                          : selectedVisitBalanceDue > 0
+                                          ? `Close Visit (Deduct ₹${selectedVisitBalanceDue.toFixed(2)} from Wallet)`
+                                          : 'Close Visit'}
+                                      </span>
+                                    </button>
+
+                                    {customerCreditDue > 0 && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setPaymentCloseModal({
+                                              open: true,
+                                              mode: 'all',
+                                              visitId: selectedVisit.id,
+                                              visitTotal: 0,
+                                              previousCreditDue: customerCreditDue
+                                            });
+                                          }}
+                                          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-2"
+                                        >
+                                          <CheckCircle2 className="w-4 h-4 text-white" />
+                                          <span>Pay Outstanding Udhar (₹{customerCreditDue.toFixed(2)}) &amp; Close</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowSettleModal(true)}
+                                          className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 active:scale-95 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-1.5"
+                                        >
+                                          <span>Settle Udhar Only (₹{customerCreditDue.toFixed(2)})</span>
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                ) : effectiveVisitDue > 0 ? (
                                   customerCreditDue > 0 ? (
                                     <div className="flex items-center gap-2.5 flex-wrap">
                                       <button
@@ -1765,7 +2314,11 @@ function CustomerPageContent() {
                                         }}
                                         className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 active:scale-95 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-2"
                                       >
-                                        <span>Pay Visit Only (₹{selectedVisitBalanceDue.toFixed(2)})</span>
+                                        <span>
+                                          {customerAdvanceWalletBalance > 0
+                                            ? `Pay Remaining Visit (₹${effectiveVisitDue.toFixed(2)})`
+                                            : `Pay Visit Only (₹${effectiveVisitDue.toFixed(2)})`}
+                                        </span>
                                       </button>
 
                                       <button
@@ -1801,7 +2354,11 @@ function CustomerPageContent() {
                                         className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-2"
                                       >
                                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                                        <span>Full Payment (₹{selectedVisitBalanceDue.toFixed(2)})</span>
+                                        <span>
+                                          {customerAdvanceWalletBalance > 0
+                                            ? `Pay Remaining Visit (₹${effectiveVisitDue.toFixed(2)})`
+                                            : `Full Payment (₹${effectiveVisitDue.toFixed(2)})`}
+                                        </span>
                                       </button>
 
                                       <button
@@ -1822,6 +2379,28 @@ function CustomerPageContent() {
                                       </button>
                                     </div>
                                   )
+                                ) : selectedVisitSurplusAdvance > 0 ? (
+                                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full">
+                                    <button
+                                      type="button"
+                                      disabled={closingWithSurplus}
+                                      onClick={() => handleCloseVisitWithSurplus(selectedVisit.id, 'refund', selectedVisitSurplusAdvance)}
+                                      className="flex-1 py-2.5 px-4 bg-amber-600 hover:bg-amber-500 active:scale-95 text-white rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center justify-center gap-2"
+                                    >
+                                      <Banknote className="w-4 h-4" />
+                                      <span>{closingWithSurplus ? 'Processing...' : `Refund ₹${selectedVisitSurplusAdvance.toFixed(2)} Cash Change & Close`}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={closingWithSurplus}
+                                      onClick={() => handleCloseVisitWithSurplus(selectedVisit.id, 'carry_forward', selectedVisitSurplusAdvance)}
+                                      className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-white rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center justify-center gap-2"
+                                    >
+                                      <Wallet className="w-4 h-4" />
+                                      <span>{closingWithSurplus ? 'Processing...' : `Save ₹${selectedVisitSurplusAdvance.toFixed(2)} to Wallet (Next Visit) & Close`}</span>
+                                    </button>
+                                  </div>
                                 ) : (
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <button
@@ -1880,10 +2459,10 @@ function CustomerPageContent() {
                                     onClick={() => {
                                       setPaymentCloseModal({
                                         open: true,
-                                        mode: selectedVisitPreviousCreditDue > 0 ? 'all' : 'full',
+                                        mode: 'visit',
                                         visitId: selectedVisit.id,
                                         visitTotal: selectedVisitBalanceDue,
-                                        previousCreditDue: selectedVisitPreviousCreditDue
+                                        previousCreditDue: 0
                                       });
                                     }}
                                     className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer shadow-2xs"
@@ -2044,7 +2623,7 @@ function CustomerPageContent() {
                                       ) : null}
                                     </div>
 
-                                    {/* Bill & Red Colour Remaining Amount */}
+                                    {/* Bill, Paid & Remaining (clean, simple staff summary) */}
                                     <div className="flex items-center gap-2.5 font-mono text-xs flex-wrap">
                                       <span className="text-slate-600">
                                         Bill: <strong className="text-slate-900">₹{v.totalBill.toFixed(2)}</strong>
@@ -2068,7 +2647,7 @@ function CustomerPageContent() {
                                       {v.tablePlays.map(tp => (
                                         <div key={tp.id} className="flex justify-between text-slate-600">
                                           <span className="flex items-center gap-1.5"><Gamepad2 className="w-3 h-3 text-slate-400" /> {tp.tableName}</span>
-                                          <span className="font-mono">₹{tp.cost.toFixed(2)}</span>
+                                          <span className="font-mono">₹{getLivePlayCost(tp).toFixed(2)}</span>
                                         </div>
                                       ))}
                                     </div>
@@ -2085,9 +2664,64 @@ function CustomerPageContent() {
                                       ))}
                                     </div>
                                   )}
+
+                                  {v.payments && v.payments.length > 0 && (
+                                    <div className="space-y-1 pt-1.5 border-t border-slate-200/50">
+                                      <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Payments Collected:</span>
+                                      {v.payments.map((p: any) => (
+                                        <div key={p.id} className="flex justify-between text-slate-600">
+                                          <span className="flex items-center gap-1.5 font-mono text-[11px]">
+                                            {p.type === 'credit_settlement' ? (
+                                              <span className="text-blue-700 font-semibold flex items-center gap-1">
+                                                <Coins className="w-3 h-3 text-blue-600" /> Udhar Payment ({p.method})
+                                              </span>
+                                            ) : p.type === 'advance_deposit' ? (
+                                              <span className="text-teal-700 font-semibold flex items-center gap-1">
+                                                <Wallet className="w-3 h-3 text-teal-600" /> Saved to Wallet ({p.method})
+                                              </span>
+                                            ) : p.type === 'refund' ? (
+                                              <span className="text-amber-700 font-semibold flex items-center gap-1">
+                                                <Banknote className="w-3 h-3 text-amber-600" /> Cash Refund ({p.method})
+                                              </span>
+                                            ) : (
+                                              <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                                                <Banknote className="w-3 h-3 text-emerald-600" /> Visit Payment ({p.method})
+                                              </span>
+                                            )}
+                                          </span>
+                                          <span className="font-mono font-bold text-[11px]">
+                                            ₹{p.amount.toFixed(2)}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
+
+                            {day.creditSettlements && day.creditSettlements.filter((cs: any) => !cs.visitId).length > 0 && (
+                              <div className="space-y-2 pt-2 border-t border-slate-100">
+                                <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Direct Counter Udhar Payments:</span>
+                                {day.creditSettlements.filter((cs: any) => !cs.visitId).map((cs: any) => (
+                                  <div key={cs.id} className="p-3 rounded-xl border border-blue-200 bg-blue-50/40 text-xs flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                      <div className="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
+                                        <CreditCard className="w-3 h-3" />
+                                      </div>
+                                      <div>
+                                        <span className="font-bold text-slate-900">Direct Udhar Settlement</span>
+                                        <p className="text-[10px] text-slate-500 font-mono">Paid at {cs.timeStr} via {cs.method}</p>
+                                      </div>
+                                    </div>
+                                    <div className="text-right">
+                                      <span className="font-mono font-black text-blue-700 text-xs">₹{cs.amount.toFixed(2)}</span>
+                                      <p className="text-[10px] text-emerald-700 font-semibold">✓ Settled to debt</p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
@@ -2512,119 +3146,307 @@ function CustomerPageContent() {
       {/* MODAL 2: ASSIGN TABLE DIRECTLY FROM CUSTOMER PAGE */}
       {showAssignTableModal && customerData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 p-5 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 p-6 space-y-4 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
               <div>
-                <h3 className="font-bold text-sm text-slate-900 font-display">
-                  Assign Table to {customerData.customer.name}
+                <h3 className="font-bold text-base text-slate-900 font-display">
+                  Assign Table &amp; Start Play
                 </h3>
-                <p className="text-xs text-slate-400">Select an available billiard or snooker table</p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Customer: <strong className="text-slate-700">{customerData.customer.name}</strong>
+                </p>
               </div>
-              <button onClick={() => setShowAssignTableModal(false)} className="text-slate-400 hover:text-slate-700">
+              <button 
+                onClick={() => {
+                  setShowAssignTableModal(false);
+                  setAssignTableSelected(null);
+                }} 
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {loadingTables ? (
-                <div className="py-8 text-center text-xs text-slate-400">Loading tables...</div>
-              ) : floorTables.filter(t => t.status !== 'occupied').length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400">All tables are currently occupied.</div>
-              ) : (
-                floorTables.filter(t => t.status !== 'occupied').map((t) => {
-                  const isPS4 = t.gameType === 'PS4';
-                  const ps4Rate = ps4PlayerCount === 1 ? 80 : ps4PlayerCount === 2 ? 150 : 200;
-                  const tableRate = t.ratePerHour || (t.gameType === 'MidSnooker' ? 220 : 160);
-
-                  if (isPS4) {
-                    return (
-                      <div
-                        key={t.id}
-                        className="p-3.5 rounded-xl border-2 border-indigo-200/90 bg-indigo-50/50 space-y-2.5 transition-all"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h4 className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
-                              <Gamepad2 className="w-3.5 h-3.5 text-indigo-600" />
-                              <span>{t.name || `PS4 Station ${t.number}`}</span>
-                            </h4>
-                            <p className="text-[10px] text-indigo-700 font-semibold mt-0.5">
-                              Select Number of Players:
-                            </p>
-                          </div>
-                          <span className="text-xs font-mono font-black text-indigo-700 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200 shadow-2xs">
-                            ₹{ps4Rate}/hr
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {[
-                            { count: 1, label: '1P', rate: '₹80/hr' },
-                            { count: 2, label: '2P', rate: '₹150/hr' },
-                            { count: 3, label: '3P', rate: '₹200/hr' },
-                            { count: 4, label: '4P', rate: '₹200/hr' },
-                          ].map((p) => {
-                            const isSelected = ps4PlayerCount === p.count;
-                            return (
-                              <button
-                                key={p.count}
-                                type="button"
-                                onClick={() => setPs4PlayerCount(p.count)}
-                                className={`py-1.5 px-1 rounded-lg text-center border transition-all cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs ring-2 ring-indigo-500/20'
-                                    : 'bg-white hover:bg-indigo-50/60 text-slate-700 border-slate-200'
-                                }`}
-                              >
-                                <div className="text-xs font-black">{p.label}</div>
-                                <div className={`text-[10px] font-mono font-bold ${isSelected ? 'text-indigo-100' : 'text-indigo-600'}`}>
-                                  {p.rate}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="pt-2 border-t border-indigo-100 flex items-center justify-between">
-                          <span className="text-[10px] font-mono text-slate-500">
-                            {ps4PlayerCount} Player{ps4PlayerCount > 1 ? 's' : ''} • ₹{ps4Rate}/hr
-                          </span>
-                          <button
-                            onClick={() => handleAssignTableToCustomer(t.id, ps4PlayerCount)}
-                            disabled={assigningTableId === t.id}
-                            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold rounded-lg shadow-xs transition-all cursor-pointer"
-                          >
-                            {assigningTableId === t.id ? 'Starting...' : 'Start PS4 Play'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={t.id}
-                      onClick={() => handleAssignTableToCustomer(t.id, 1)}
-                      className="p-3 rounded-xl border border-slate-200 hover:border-slate-400 hover:bg-slate-50 cursor-pointer flex items-center justify-between transition-all group"
-                    >
-                      <div>
-                        <h4 className="font-bold text-xs text-slate-900">
-                          {t.name || `${t.gameType} Table ${t.number}`}
-                        </h4>
-                        <p className="text-[10px] text-slate-400 font-mono">
-                          Rate: ₹{tableRate}/hr
-                        </p>
-                      </div>
-                      <button
-                        disabled={assigningTableId === t.id}
-                        className="px-3 py-1 bg-slate-900 group-hover:bg-blue-600 text-white text-[11px] font-bold rounded-lg cursor-pointer"
-                      >
-                        {assigningTableId === t.id ? 'Starting...' : 'Start Play'}
-                      </button>
+            <div className="overflow-y-auto space-y-4 pr-1 flex-1">
+              {/* Step 1: Select Table */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 font-mono">
+                  1. Choose Table {assignTableSelected ? `(Selected: ${assignTableSelected.name || `${assignTableSelected.gameType} Table ${assignTableSelected.number}`})` : ''}
+                </label>
+                <div className="space-y-2">
+                  {loadingTables ? (
+                    <div className="py-8 text-center text-xs text-slate-400">Loading tables...</div>
+                  ) : floorTables.filter(t => t.status !== 'occupied').length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      All tables are currently occupied.
                     </div>
-                  );
-                })
+                  ) : (
+                    floorTables.filter(t => t.status !== 'occupied').map((t) => {
+                      const isPS4 = t.gameType === 'PS4';
+                      const isSelected = assignTableSelected?.id === t.id;
+                      const tableRate = t.ratePerHour || (t.gameType === 'MidSnooker' ? 220 : 160);
+
+                      return (
+                        <div
+                          key={t.id}
+                          onClick={() => setAssignTableSelected(t)}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                            isSelected
+                              ? 'border-blue-600 bg-blue-50/60 ring-2 ring-blue-500/20 shadow-xs'
+                              : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs ${
+                              isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'
+                            }`}>
+                              {isPS4 ? <Gamepad2 className="w-4 h-4" /> : `#${t.number}`}
+                            </div>
+                            <div>
+                              <h4 className="font-bold text-xs text-slate-900">
+                                {t.name || `${t.gameType} Table ${t.number}`}
+                              </h4>
+                              <p className="text-[10px] text-slate-500 font-mono">
+                                {isPS4 ? 'PlayStation 4' : `${t.gameType} Billiards`} • Rate: ₹{tableRate}/hr
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAssignTableToCustomer(t.id, isPS4 ? ps4PlayerCount : 1);
+                              }}
+                              disabled={assigningTableId === t.id}
+                              className="px-2.5 py-1 bg-slate-900 hover:bg-blue-600 active:scale-95 text-white text-[11px] font-bold rounded-lg cursor-pointer flex items-center gap-1 shadow-2xs"
+                              title="Start now with live timer"
+                            >
+                              <span>Start Now</span>
+                            </button>
+                            <span className={`text-xs font-bold px-2 py-0.5 rounded-md ${
+                              isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+                            }`}>
+                              {isSelected ? '✓ Selected' : 'Select'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Step 2: Configure Timing & Settings (Shown when table is selected) */}
+              {assignTableSelected && (
+                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-4 animate-in fade-in">
+                  {/* PS4 Player Count selector if PS4 */}
+                  {assignTableSelected.gameType === 'PS4' && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-indigo-900 font-mono">
+                        PS4 Players Count &amp; Rate
+                      </label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[
+                          { count: 1, label: '1 Player', rate: '₹80/hr' },
+                          { count: 2, label: '2 Players', rate: '₹150/hr' },
+                          { count: 3, label: '3 Players', rate: '₹200/hr' },
+                          { count: 4, label: '4 Players', rate: '₹200/hr' },
+                        ].map((p) => {
+                          const isSelected = ps4PlayerCount === p.count;
+                          return (
+                            <button
+                              key={p.count}
+                              type="button"
+                              onClick={() => setPs4PlayerCount(p.count)}
+                              className={`py-2 px-1 rounded-xl text-center border transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                  : 'bg-white hover:bg-indigo-50/60 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              <div className="text-xs font-black">{p.label}</div>
+                              <div className={`text-[10px] font-mono font-bold ${isSelected ? 'text-indigo-100' : 'text-indigo-600'}`}>
+                                {p.rate}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Start Time Section */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 font-mono">
+                      Start Time (Defaults to Current Time)
+                    </label>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {[
+                        { id: 'now', label: 'Now' },
+                        { id: '-15m', label: '-15 mins' },
+                        { id: '-30m', label: '-30 mins' },
+                        { id: '-1h', label: '-1 hour' },
+                        { id: 'custom', label: 'Custom' },
+                      ].map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setAssignStartTimePreset(item.id as any)}
+                          className={`py-1.5 px-1 rounded-lg text-xs font-bold transition-all border cursor-pointer text-center ${
+                            assignStartTimePreset === item.id
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {assignStartTimePreset === 'custom' && (
+                      <div className="pt-1 flex items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-600">Enter Start Time:</span>
+                        <input
+                          type="time"
+                          value={assignCustomStartTime}
+                          onChange={(e) => setAssignCustomStartTime(e.target.value)}
+                          className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+                        />
+                      </div>
+                    )}
+                    <p className="text-[10px] text-slate-400 font-mono">
+                      {assignStartTimePreset === 'now' 
+                        ? 'Starts now for current hour/time.' 
+                        : 'Retroactive start timestamp for games that started earlier.'}
+                    </p>
+                  </div>
+
+                  {/* End Time / Duration Section */}
+                  <div className="space-y-2 pt-2 border-t border-slate-200">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 font-mono">
+                      End Time / Duration (Optional)
+                    </label>
+                    <div className="grid grid-cols-6 gap-1.5">
+                      {[
+                        { id: 'open', label: 'Live Timer' },
+                        { id: '30m', label: '30m' },
+                        { id: '1h', label: '1h' },
+                        { id: '1.5h', label: '1.5h' },
+                        { id: '2h', label: '2h' },
+                        { id: 'custom', label: 'Custom' },
+                      ].map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setAssignDurationPreset(item.id as any)}
+                          className={`py-1.5 px-1 rounded-lg text-xs font-bold transition-all border cursor-pointer text-center ${
+                            assignDurationPreset === item.id
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {assignDurationPreset === 'custom' && (
+                      <div className="pt-1 flex items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-600">Enter End Time:</span>
+                        <input
+                          type="time"
+                          value={assignCustomEndTime}
+                          onChange={(e) => setAssignCustomEndTime(e.target.value)}
+                          className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+                    )}
+
+                    {/* Cost Preview */}
+                    {(() => {
+                      const { durationMins } = computeAssignTimes();
+                      let rate = assignTableSelected.ratePerHour || (assignTableSelected.gameType === 'MidSnooker' ? 220 : 160);
+                      if (assignTableSelected.gameType === 'PS4') {
+                        rate = ps4PlayerCount === 1 ? 80 : ps4PlayerCount === 2 ? 150 : 200;
+                      }
+
+                      if (durationMins > 0) {
+                        const estimatedCost = Math.round((durationMins / 60) * rate);
+                        return (
+                          <div className="p-2.5 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between text-xs text-blue-950 font-mono">
+                            <span>Preset Duration: <strong>{durationMins} mins</strong></span>
+                            <span>Estimated Cost: <strong className="text-blue-700 text-sm">₹{estimatedCost.toFixed(2)}</strong></span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <p className="text-[10px] text-slate-400 font-mono">
+                          Timer will run live until stopped by staff at checkout.
+                        </p>
+                      );
+                    })()}
+                  </div>
+                </div>
               )}
+            </div>
+
+            {/* Bottom Actions */}
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAssignTableModal(false);
+                  setAssignTableSelected(null);
+                }}
+                className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+
+              <div className="flex items-center gap-2">
+                {assignTableSelected && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleAssignTableToCustomer(
+                        assignTableSelected.id,
+                        assignTableSelected.gameType === 'PS4' ? ps4PlayerCount : 1
+                      );
+                    }}
+                    disabled={assigningTableId === assignTableSelected.id}
+                    className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                  >
+                    <span>Start Now</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!assignTableSelected || assigningTableId === assignTableSelected?.id}
+                  onClick={() => {
+                    if (!assignTableSelected) return;
+                    const { startTimeStr, endTimeStr } = computeAssignTimes();
+                    handleAssignTableToCustomer(
+                      assignTableSelected.id,
+                      assignTableSelected.gameType === 'PS4' ? ps4PlayerCount : 1,
+                      startTimeStr,
+                      endTimeStr
+                    );
+                  }}
+                  className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 active:scale-95 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center gap-2"
+                >
+                  {assigningTableId === assignTableSelected?.id ? (
+                    <span>Starting Table...</span>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 fill-white" />
+                      <span>Start Table</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2679,23 +3501,43 @@ function CustomerPageContent() {
         />
       )}
 
-      {/* MODAL 6: OUTSTANDING BALANCE BREAKDOWN */}
+      {/* MODAL 6: OUTSTANDING BALANCE BREAKDOWN OR SETTLEMENT HISTORY */}
       {showUdharBreakdown && customerData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 flex flex-col max-h-[85vh]">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden animate-in zoom-in-95 flex flex-col max-h-[88vh]">
             
-            {/* Header */}
+            {/* Header tailored to the opened view (Breakdown vs History) */}
             <div className="p-5 border-b border-slate-100 flex items-start justify-between bg-slate-50/70">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center border border-rose-200 shadow-2xs">
-                  <Info className="w-5 h-5" />
-                </div>
+                {udharModalTab === 'balances' ? (
+                  <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center border border-rose-200 shadow-2xs">
+                    <Coins className="w-5 h-5" />
+                  </div>
+                ) : (
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center border border-emerald-200 shadow-2xs">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                )}
                 <div>
                   <h3 className="font-bold text-base text-slate-900 font-display">
-                    Outstanding Balance Breakdown
+                    {udharModalTab === 'balances'
+                      ? 'Outstanding Balance Breakdown'
+                      : 'Debt Settlement History'}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Total: <strong className="text-rose-700 font-display font-black text-sm">₹{customerData.customer.currentUdharDue.toFixed(2)}</strong> across past visits
+                  <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                    {udharModalTab === 'balances' ? (
+                      <>
+                        <span>Total Unpaid: <strong className="text-rose-700 font-display font-black">₹{customerData.customer.currentUdharDue.toFixed(2)}</strong></span>
+                        <span>•</span>
+                        <span>{getUdharBreakdownList().length} unpaid record{getUdharBreakdownList().length === 1 ? '' : 's'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Total Settled: <strong className="text-emerald-700 font-display font-black">₹{(customerData.customer.totalCreditSettledLifetime || 0).toFixed(2)}</strong></span>
+                        <span>•</span>
+                        <span>{customerData.customer.debtSettlementHistory?.length || 0} payment{(customerData.customer.debtSettlementHistory?.length || 0) === 1 ? '' : 's'}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -2711,66 +3553,154 @@ function CustomerPageContent() {
             {/* Sub-header instruction */}
             <div className="px-5 py-2 bg-slate-50 border-b border-slate-100 text-[11px] text-slate-500 flex items-center gap-2">
               <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>Click any visit to jump to its date and bill.</span>
+              <span>
+                {udharModalTab === 'balances'
+                  ? 'Click any unpaid visit to jump to its date and inspect the full bill.'
+                  : 'Complete audit log of every payment made towards settling udhar debts.'}
+              </span>
             </div>
 
-            {/* List of Credit Entries */}
+            {/* CONTENT */}
             <div className="p-5 space-y-3 overflow-y-auto flex-1">
-              {getUdharBreakdownList().length === 0 ? (
-                <div className="py-12 text-center text-slate-400">
-                  <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2 opacity-80" />
-                  <p className="text-sm font-bold text-slate-700">All Clear!</p>
-                  <p className="text-xs text-slate-500 mt-0.5">No outstanding credit records for this customer.</p>
-                </div>
-              ) : (
-                getUdharBreakdownList().map((item, idx) => (
-                  <div
-                    key={`${item.id}-${idx}`}
-                    onClick={() => handleJumpToUdharVisit({ date: item.date, visitId: item.sessionId })}
-                    className="p-4 rounded-2xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 bg-white shadow-2xs hover:shadow-xs transition-all cursor-pointer flex items-center justify-between gap-4 group"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="w-8 h-8 rounded-xl bg-slate-100 group-hover:bg-blue-600 text-slate-700 group-hover:text-white flex items-center justify-center font-bold text-xs font-mono transition-colors shrink-0 mt-0.5 shadow-2xs">
-                        {item.visitNumber ? `V${item.visitNumber}` : 'CR'}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-sm text-slate-900 group-hover:text-blue-950 transition-colors">
-                            {item.formattedDate}
-                          </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 group-hover:bg-blue-100 text-slate-700 group-hover:text-blue-800 font-mono transition-colors">
-                            {item.visitNumber ? `Visit ${item.visitNumber}` : 'Manual Credit'}
+              {udharModalTab === 'balances' ? (
+                getUdharBreakdownList().length === 0 ? (
+                  <div className="py-12 text-center text-slate-400">
+                    <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2 opacity-80" />
+                    <p className="text-sm font-bold text-slate-700">All Clear!</p>
+                    <p className="text-xs text-slate-500 mt-0.5">No outstanding credit records for this customer.</p>
+                  </div>
+                ) : (
+                  getUdharBreakdownList().map((item, idx) => {
+                    const due = item.due ?? Math.max(0, item.amount - (item.settledAmount || 0));
+                    const settled = item.settledAmount || 0;
+                    const isPartiallySettled = settled > 0 && due > 0;
+
+                    return (
+                      <div
+                        key={`${item.id}-${idx}`}
+                        onClick={() => handleJumpToUdharVisit({ date: item.date, visitId: item.sessionId })}
+                        className="p-4 rounded-2xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 bg-white shadow-2xs hover:shadow-xs transition-all cursor-pointer flex items-center justify-between gap-4 group"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-8 h-8 rounded-xl bg-slate-100 group-hover:bg-blue-600 text-slate-700 group-hover:text-white flex items-center justify-center font-bold text-xs font-mono transition-colors shrink-0 mt-0.5 shadow-2xs">
+                            {item.visitNumber ? `V${item.visitNumber}` : 'CR'}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-sm text-slate-900 group-hover:text-blue-950 transition-colors">
+                                {item.formattedDate}
+                              </span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 group-hover:bg-blue-100 text-slate-700 group-hover:text-blue-800 font-mono transition-colors">
+                                {item.visitNumber ? `Visit ${item.visitNumber}` : 'Manual Credit'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 font-mono mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span className="flex items-center gap-1"><Clock className="w-3 h-3 text-slate-400" /> {item.timeStr}</span>
+                              {item.notes && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-slate-600">{item.notes}</span>
+                                </>
+                              )}
+                              {typeof item.sessionTotal === 'number' && (
+                                <>
+                                  <span>•</span>
+                                  <span>Bill: ₹{item.sessionTotal.toFixed(2)}</span>
+                                </>
+                              )}
+                            </p>
+                            {isPartiallySettled && (
+                              <p className="text-[11px] text-slate-500 font-mono mt-1">
+                                Original Udhar: <span className="line-through text-slate-400">₹{item.amount.toFixed(2)}</span> • Remaining Due: <strong className="text-rose-700 font-bold">₹{due.toFixed(2)}</strong>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="text-sm font-black text-rose-700 font-display">
+                            ₹{due.toFixed(2)}
+                          </div>
+                          {isPartiallySettled ? (
+                            <div className="text-[10px] text-emerald-700 font-mono font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-0.5">
+                              -₹{settled.toFixed(2)} Paid Off
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-rose-500 font-mono font-medium block">
+                              Unpaid
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 group-hover:text-blue-800 mt-1">
+                            <span>Open Visit</span>
+                            <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                           </span>
                         </div>
-                        <p className="text-xs text-slate-400 font-mono mt-1 flex items-center gap-1.5 flex-wrap">
-                          <span className="flex items-center gap-1"><Clock className="w-3 h-3 text-slate-400" /> {item.timeStr}</span>
-                          {item.notes && (
-                            <>
-                              <span>•</span>
-                              <span>{item.notes}</span>
-                            </>
-                          )}
-                          {typeof item.sessionTotal === 'number' && (
-                            <>
-                              <span>•</span>
-                              <span>Bill: ₹{item.sessionTotal.toFixed(2)}</span>
-                            </>
-                          )}
-                        </p>
                       </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-extrabold text-rose-700 font-display">
-                        ₹{item.amount.toFixed(2)}
-                      </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 group-hover:text-blue-800 mt-1">
-                        <span>Open Visit</span>
-                        <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
-                      </span>
-                    </div>
+                    );
+                  })
+                )
+              ) : (
+                /* TAB 2: SETTLEMENT HISTORY */
+                !customerData.customer.debtSettlementHistory || customerData.customer.debtSettlementHistory.length === 0 ? (
+                  <div className="py-12 text-center text-slate-400">
+                    <Clock className="w-10 h-10 text-slate-300 mx-auto mb-2 opacity-80" />
+                    <p className="text-sm font-bold text-slate-700">No Settlement History</p>
+                    <p className="text-xs text-slate-500 mt-0.5">No debt payments have been recorded for this customer yet.</p>
                   </div>
-                ))
+                ) : (
+                  <div className="space-y-2.5">
+                    {customerData.customer.debtSettlementHistory.map((sh, idx) => (
+                      <div
+                        key={`sh-${sh.id}-${idx}`}
+                        className="p-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/30 hover:bg-emerald-50/70 shadow-2xs transition-all flex items-center justify-between gap-4"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 shadow-2xs">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-sm text-slate-900">
+                                {sh.formattedDate}
+                              </span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono">
+                                {sh.method}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                at {sh.timeStr}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span className="font-medium text-slate-700">{sh.context}</span>
+                              {sh.visitId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowUdharBreakdown(false);
+                                    handleJumpToUdharVisit({ date: sh.date, visitId: sh.visitId });
+                                  }}
+                                  className="text-[11px] text-blue-600 hover:underline font-bold cursor-pointer inline-flex items-center gap-0.5"
+                                >
+                                  <span>View Visit Receipt</span>
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="text-sm font-black text-emerald-700 font-display">
+                            +₹{sh.amount.toFixed(2)}
+                          </div>
+                          <span className="text-[10px] font-bold text-emerald-600 block mt-0.5">
+                            ✓ Applied to Debt
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
               )}
             </div>
 
@@ -2812,6 +3742,7 @@ function CustomerPageContent() {
           customerPhone={customerData.customer.phone}
           visitTotal={paymentCloseModal.visitTotal}
           previousCreditDue={paymentCloseModal.previousCreditDue ?? 0}
+          advanceBalance={customerData.customer.advanceBalance || 0}
           initialMode={paymentCloseModal.mode}
           onClose={() => setPaymentCloseModal(null)}
           onOpenRegisterWalkin={() => setShowRegisterWalkinModal(true)}
@@ -2878,6 +3809,155 @@ function CustomerPageContent() {
             await loadCustomers(searchQuery.trim());
           }}
         />
+      )}
+
+      {/* MODAL 11: ADD ADVANCE PAYMENT (Upfront Deposit) */}
+      {showAdvanceModal && customerData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md shadow-xl overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 font-display">
+                    Record Advance Payment
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {customerData.customer.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdvanceModal(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitAdvancePayment} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Advance Payment Amount
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400 font-mono">
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    autoFocus
+                    placeholder="e.g. 500"
+                    value={advanceInputAmount}
+                    onChange={(e) => setAdvanceInputAmount(e.target.value)}
+                    className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Quick Fill Preset Buttons */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] text-slate-400 font-medium">Quick fill:</span>
+                {[100, 200, 500, 1000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAdvanceInputAmount(String(preset))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200 border border-transparent text-slate-700 text-xs font-mono font-bold transition-all cursor-pointer"
+                  >
+                    ₹{preset}
+                  </button>
+                ))}
+              </div>
+
+              {/* Payment Method Selector */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider font-mono">
+                  Payment Method
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceInputMethod('Cash')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      advanceInputMethod === 'Cash'
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Banknote className="w-3.5 h-3.5" />
+                    <span>Cash</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceInputMethod('UPI')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      advanceInputMethod === 'UPI'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>UPI / Online</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Notes */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Upfront advance for cafe & games"
+                  value={advanceNotes}
+                  onChange={(e) => setAdvanceNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 transition-all"
+                />
+              </div>
+
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                <p className="font-semibold">Upfront advance handling:</p>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  This deposit is credited directly to the customer's tab. As orders and games are added, costs deduct against it. Any unused surplus can be refunded on checkout or saved to their wallet for future visits!
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanceModal(false)}
+                  disabled={advanceSubmitting}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={advanceSubmitting || !advanceInputAmount || parseFloat(advanceInputAmount) <= 0}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 active:scale-95 disabled:bg-slate-300 disabled:cursor-not-allowed shadow-2xs transition-all flex items-center gap-2 cursor-pointer"
+                >
+                  {advanceSubmitting ? (
+                    <span>Recording...</span>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-200" />
+                      <span>Record ₹{parseFloat(advanceInputAmount || '0').toFixed(2)} Advance</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

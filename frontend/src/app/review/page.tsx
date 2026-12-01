@@ -171,7 +171,7 @@ export default function PublicReviewPage() {
             <span>🎱 Rebound Snooker & Pool Club</span>
           </div>
           <h1 className="text-2xl font-black tracking-tight text-white font-display">
-            Rate Your Frame & Get Hooked Up! ⚡
+            Rate Your Frame & Get Hooked Up!
           </h1>
           <p className="text-xs text-slate-400 mt-1">
             Tap your ratings below — our AI writes your review in seconds. Zero typing needed!
@@ -299,7 +299,7 @@ export default function PublicReviewPage() {
               <div className="flex items-center justify-between bg-slate-950/60 p-3 rounded-xl border border-slate-800/50">
                 <div className="pr-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
-                    <span>⚡</span> Overall Experience
+                    Overall Experience
                   </div>
                   <p className="text-[10px] text-slate-500">How much fun was your session today?</p>
                 </div>

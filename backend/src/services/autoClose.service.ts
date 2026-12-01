@@ -1,6 +1,7 @@
 import { prisma } from '../index';
 import { broadcast } from '../websocket';
 import { getPlayHourlyRate } from '../utils/pricing';
+import { reconcileCustomerWallet } from './walletReconciliation.service';
 
 // Game hourly rates (₹ per hour)
 const GAME_RATES: Record<string, number> = {
@@ -115,8 +116,33 @@ export async function runNightlyAutoClose(
       const tablesTotal = allPlays.reduce((sum, p) => sum + p.cost, 0);
       const itemsTotal = visit.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
       const visitTotal = Math.round((itemsTotal + tablesTotal + visit.customAmount) * 100) / 100;
-      const totalPaid = visit.payments.reduce((sum, p) => sum + p.amount, 0);
-      const remainingUnpaid = Math.max(0, Math.round((visitTotal - totalPaid) * 100) / 100);
+      let totalPaid = visit.payments
+        .filter((p: any) => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+        .reduce((sum, p) => sum + p.amount, 0);
+      let remainingUnpaid = Math.max(0, Math.round((visitTotal - totalPaid) * 100) / 100);
+
+      // 2b. Automatically apply customer's pre-paid advance balance from wallet if available
+      let advanceBalanceApplied = 0;
+      if (visit.customer && visit.customer.advanceBalance > 0 && remainingUnpaid > 0) {
+        advanceBalanceApplied = Math.min(remainingUnpaid, visit.customer.advanceBalance);
+        if (advanceBalanceApplied > 0) {
+          await prisma.customer.update({
+            where: { id: visit.customerId },
+            data: { advanceBalance: { decrement: advanceBalanceApplied } }
+          });
+          await prisma.payment.create({
+            data: {
+              customerId: visit.customerId,
+              visitId: visit.id,
+              amount: advanceBalanceApplied,
+              method: 'Advance Deposit',
+              type: 'advance_deduction'
+            }
+          });
+          totalPaid = Math.round((totalPaid + advanceBalanceApplied) * 100) / 100;
+          remainingUnpaid = Math.max(0, Math.round((visitTotal - totalPaid) * 100) / 100);
+        }
+      }
 
       const customerPhone = visit.customer?.phone || '';
       const isWalkIn = Boolean(
@@ -185,6 +211,9 @@ export async function runNightlyAutoClose(
           }
         });
       }
+
+      // Reconcile wallet and credit records
+      await reconcileCustomerWallet(visit.customerId);
 
       broadcast({ type: 'VISIT_AUTO_CLOSED', visitId: visit.id, customerId: visit.customerId, remainingUnpaid });
 

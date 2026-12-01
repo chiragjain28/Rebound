@@ -517,11 +517,19 @@ router.get('/analytics', authenticateToken, async (req, res) => {
 
     const totalRevenue = tableRevenue + cafeRevenue + drinksRevenue + cigarettesRevenue + otherMenuRevenue;
     
-    // Payment split (Cash vs UPI)
+    // Payment split (Cash vs UPI) - exclude internal wallet transfers/deductions so cash isn't double-counted
     let cash = 0;
     let upi = 0;
     for (const p of payments) {
       const method = (p.method || '').toLowerCase();
+      if (
+        p.type === 'advance_deduction' ||
+        p.type === 'transferred_to_advance_balance' ||
+        method === 'advance deposit' ||
+        method === 'advance deposit transfer'
+      ) {
+        continue;
+      }
       if (
         method.includes('upi') ||
         method.includes('qr') ||

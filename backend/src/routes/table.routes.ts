@@ -43,7 +43,7 @@ router.get('/', authenticateToken, async (req, res) => {
 router.post('/:id/assign', authenticateToken, async (req: any, res) => {
   try {
     const tableId = parseInt(req.params.id);
-    const { customerId, customerName, customerPhone, playerCount } = req.body;
+    const { customerId, customerName, customerPhone, playerCount, startTime, endTime } = req.body;
     const staffUsername = req.user?.username || 'chirag';
 
     // 1. Verify table
@@ -122,6 +122,34 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
     });
 
     const now = new Date();
+    let playStart = now;
+    if (startTime) {
+      const parsedStart = new Date(startTime);
+      if (!isNaN(parsedStart.getTime())) {
+        playStart = parsedStart;
+      }
+    }
+
+    const parsedPlayerCount = table.gameType === 'PS4'
+      ? Math.max(1, Math.min(4, parseInt(playerCount) || 1))
+      : 1;
+
+    let playEnd: Date | null = null;
+    let finalCost = 0;
+    if (endTime) {
+      const parsedEnd = new Date(endTime);
+      if (!isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > playStart.getTime()) {
+        playEnd = parsedEnd;
+        const durationMinutes = Math.max(1, (playEnd.getTime() - playStart.getTime()) / 60000);
+        let rate = table.ratePerHour || (table.gameType === 'MidSnooker' ? 220 : 160);
+        if (table.gameType === 'PS4') {
+          rate = parsedPlayerCount === 1 ? 80 : parsedPlayerCount === 2 ? 150 : 200;
+        }
+        finalCost = Math.round((durationMinutes / 60) * rate);
+      }
+    }
+
+    const isFinished = Boolean(playEnd && playEnd.getTime() <= now.getTime());
 
     if (!visit) {
       const pad = (n: number) => n.toString().padStart(2, '0');
@@ -134,7 +162,7 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
           id: visitId,
           customerId: customer.id,
           staffUsername,
-          startTime: now,
+          startTime: playStart < now ? playStart : now,
           status: 'active'
         }
       });
@@ -145,10 +173,6 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
       });
     }
 
-    const parsedPlayerCount = table.gameType === 'PS4'
-      ? Math.max(1, Math.min(4, parseInt(playerCount) || 1))
-      : 1;
-
     // 4. Create table play record and mark table occupied
     const [tablePlay, updatedTable] = await prisma.$transaction([
       prisma.tablePlay.create({
@@ -157,16 +181,29 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
           tableId: table.id,
           gameType: table.gameType,
           playerCount: parsedPlayerCount,
-          startTime: now,
+          startTime: playStart,
+          endTime: playEnd,
+          cost: finalCost,
           createdBy: staffUsername
         },
         include: { table: true }
       }),
       prisma.table.update({
         where: { id: table.id },
-        data: { status: 'occupied' }
+        data: { status: isFinished ? 'available' : 'occupied' }
       })
     ]);
+
+    if (isFinished && finalCost > 0) {
+      await prisma.visit.update({
+        where: { id: visit.id },
+        data: {
+          tablesTotal: { increment: finalCost },
+          visitTotal: { increment: finalCost },
+          balanceDue: { increment: finalCost }
+        }
+      });
+    }
 
     broadcast({ type: 'TABLE_UPDATE', table: updatedTable });
     broadcast({ type: 'TABLE_PLAY_START', play: tablePlay, visitId: visit.id });

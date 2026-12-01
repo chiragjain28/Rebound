@@ -4,6 +4,7 @@ import { authenticateToken } from '../middleware/auth';
 import { broadcast } from '../websocket';
 import { runNightlyAutoClose } from '../services/autoClose.service';
 import { getPlayHourlyRate } from '../utils/pricing';
+import { reconcileCustomerWallet, applyAdvanceTowardsDebt } from '../services/walletReconciliation.service';
 
 const router = Router();
 
@@ -92,6 +93,17 @@ router.post('/', authenticateToken, async (req: any, res) => {
     const numAdvance = parseFloat(advanceAmount);
     const hasAdvance = !isNaN(numAdvance) && numAdvance > 0;
 
+    let visitAdvancePaid = 0;
+    if (hasAdvance) {
+      // Rule: Any incoming advance money must settle past unpaid Udhar first!
+      const { settledDebt, remainingAdvance } = await applyAdvanceTowardsDebt(
+        customer.id,
+        numAdvance,
+        advanceMethod || 'Cash'
+      );
+      visitAdvancePaid = remainingAdvance;
+    }
+
     const visit = await prisma.visit.create({
       data: {
         id: visitId,
@@ -99,11 +111,11 @@ router.post('/', authenticateToken, async (req: any, res) => {
         staffUsername: staff.toLowerCase(),
         startTime: now,
         status: 'active',
-        paidAmount: hasAdvance ? numAdvance : 0,
-        payments: hasAdvance ? {
+        paidAmount: visitAdvancePaid,
+        payments: visitAdvancePaid > 0 ? {
           create: {
             customerId: customer.id,
-            amount: numAdvance,
+            amount: visitAdvancePaid,
             method: advanceMethod || 'Cash',
             type: 'visit_payment'
           }
@@ -292,7 +304,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // 5. Start a TablePlay inside a visit
 router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
   const visitId = req.params.id;
-  const { tableId, gameType, playerCount } = req.body;
+  const { tableId, gameType, playerCount, startTime, endTime } = req.body;
   const staffUsername = req.user?.username || 'chirag';
 
   try {
@@ -323,6 +335,31 @@ router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
       : 1;
     const now = new Date();
 
+    let playStart = now;
+    if (startTime) {
+      const parsedStart = new Date(startTime);
+      if (!isNaN(parsedStart.getTime())) {
+        playStart = parsedStart;
+      }
+    }
+
+    let playEnd: Date | null = null;
+    let finalCost = 0;
+    if (endTime) {
+      const parsedEnd = new Date(endTime);
+      if (!isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > playStart.getTime()) {
+        playEnd = parsedEnd;
+        const durationMinutes = Math.max(1, (playEnd.getTime() - playStart.getTime()) / 60000);
+        let rate = table?.ratePerHour || (playType === 'MidSnooker' ? 220 : 160);
+        if (playType === 'PS4') {
+          rate = parsedPlayerCount === 1 ? 80 : parsedPlayerCount === 2 ? 150 : 200;
+        }
+        finalCost = Math.round((durationMinutes / 60) * rate);
+      }
+    }
+
+    const isFinished = Boolean(playEnd && playEnd.getTime() <= now.getTime());
+
     const [tablePlay, updatedTable] = await prisma.$transaction([
       prisma.tablePlay.create({
         data: {
@@ -330,7 +367,9 @@ router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
           tableId: table ? table.id : null,
           gameType: playType,
           playerCount: parsedPlayerCount,
-          startTime: now,
+          startTime: playStart,
+          endTime: playEnd,
+          cost: finalCost,
           createdBy: staffUsername
         },
         include: { table: true }
@@ -338,10 +377,21 @@ router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
       ...(table ? [
         prisma.table.update({
           where: { id: table.id },
-          data: { status: 'occupied' }
+          data: { status: isFinished ? 'available' : 'occupied' }
         })
       ] : [])
     ]);
+
+    if (isFinished && finalCost > 0) {
+      await prisma.visit.update({
+        where: { id: visit.id },
+        data: {
+          tablesTotal: { increment: finalCost },
+          visitTotal: { increment: finalCost },
+          balanceDue: { increment: finalCost }
+        }
+      });
+    }
 
     broadcast({ type: 'TABLE_PLAY_START', play: tablePlay, visitId });
     if (updatedTable) broadcast({ type: 'TABLE_UPDATE', table: updatedTable });
@@ -502,7 +552,9 @@ async function recalculateVisitTotals(tx: any, visitId: string) {
   const tablesTotal = allPlays.reduce((sum: number, p: any) => sum + (p.cost || 0), 0);
   const itemsTotal = visit.orders.reduce((sum: number, o: any) => sum + (o.quantity * o.price), 0);
   const visitTotal = Math.round((itemsTotal + tablesTotal + (visit.customAmount || 0)) * 100) / 100;
-  const paidAmount = visit.payments.reduce((sum: number, p: any) => sum + p.amount, 0);
+  const paidAmount = visit.payments
+    .filter((p: any) => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+    .reduce((sum: number, p: any) => sum + p.amount, 0);
   const balanceDue = Math.max(0, Math.round((visitTotal - paidAmount) * 100) / 100);
 
   const updated = await tx.visit.update({
@@ -786,7 +838,7 @@ router.post('/table-play/:playId/split', authenticateToken, async (req: any, res
 // 8. Close Visit (allows full payment, partial payment, or converting unpaid balance to credit)
 router.post('/:id/close', authenticateToken, async (req, res) => {
   const visitId = req.params.id;
-  const { paymentAmount, paymentMethod, creditAmount, notes } = req.body;
+  const { paymentAmount, paymentMethod, creditAmount, notes, surplusAction, useAdvanceBalance } = req.body;
 
   try {
     const visit = await prisma.visit.findUnique({
@@ -832,14 +884,39 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
     const itemsTotal = visit.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
     const visitTotal = itemsTotal + tablesTotal + visit.customAmount;
 
+    // Existing payments made prior to close
+    const priorPaid = visit.payments
+      .filter((p: any) => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+      .reduce((sum: number, p: any) => sum + p.amount, 0);
+    let visitDueBeforePay = Math.max(0, visitTotal - priorPaid);
+
+    // 2b. Automatically apply customer's pre-paid advance balance (wallet deposit) from prior visits
+    let advanceBalanceApplied = 0;
+    if (visit.customer && visit.customer.advanceBalance > 0 && visitDueBeforePay > 0) {
+      advanceBalanceApplied = Math.min(visitDueBeforePay, visit.customer.advanceBalance);
+      if (advanceBalanceApplied > 0) {
+        await prisma.customer.update({
+          where: { id: visit.customerId },
+          data: { advanceBalance: { decrement: advanceBalanceApplied } }
+        });
+        await prisma.payment.create({
+          data: {
+            customerId: visit.customerId,
+            visitId: visit.id,
+            amount: advanceBalanceApplied,
+            method: 'Advance Deposit',
+            type: 'advance_deduction'
+          }
+        });
+        visitDueBeforePay = Math.max(0, visitDueBeforePay - advanceBalanceApplied);
+      }
+    }
+
     // 3. Record new payment if provided (smart split between visit and past credit)
     let newPayment = null;
     let excessForCredit = 0;
+    let unallocatedExcess = 0;
     const numPay = parseFloat(paymentAmount);
-    
-    // Existing payments made prior to close
-    const priorPaid = visit.payments.reduce((sum, p) => sum + p.amount, 0);
-    const visitDueBeforePay = Math.max(0, visitTotal - priorPaid);
 
     if (!isNaN(numPay) && numPay > 0) {
       // Allocate payment to current visit first (up to visitDueBeforePay)
@@ -865,7 +942,10 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
           where: {
             customerId: visit.customerId,
             status: 'unpaid',
-            visitId: { not: visit.id }
+            OR: [
+              { visitId: null },
+              { visitId: { not: visit.id } }
+            ]
           },
           orderBy: { createdAt: 'asc' }
         });
@@ -893,17 +973,84 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
           await prisma.payment.create({
             data: {
               customerId: visit.customerId,
+              visitId: visit.id,
               amount: actuallySettledCredit,
               method: paymentMethod || 'Cash',
               type: 'credit_settlement'
             }
           });
         }
+
+        // Any excess remaining after paying visit and settling all past credits is surplus change
+        unallocatedExcess = remainingToSettle;
       }
     }
 
-    const totalPaid = priorPaid + (newPayment ? newPayment.amount : 0);
-    const remainingBalance = Math.max(0, visitTotal - totalPaid);
+    const totalPaidBeforeSurplus = priorPaid + advanceBalanceApplied + (newPayment ? newPayment.amount : 0);
+    const remainingBalance = Math.max(0, visitTotal - totalPaidBeforeSurplus);
+    const priorSurplus = Math.max(0, Math.round((totalPaidBeforeSurplus - visitTotal) * 100) / 100);
+    const totalSurplus = Math.round((priorSurplus + unallocatedExcess) * 100) / 100;
+
+    let finalPaidAmount = totalPaidBeforeSurplus;
+
+    // Handle Surplus Advance / Change: Either refund to customer or save to customer advance balance wallet for next visit
+    if (totalSurplus > 0) {
+      if (surplusAction === 'refund') {
+        // Staff handed cash/UPI refund back to customer on the spot
+        if (priorSurplus > 0) {
+          await prisma.payment.create({
+            data: {
+              customerId: visit.customerId,
+              visitId: visit.id,
+              amount: -priorSurplus,
+              method: paymentMethod || 'Cash',
+              type: 'refund'
+            }
+          });
+          finalPaidAmount = visitTotal;
+        }
+      } else {
+        // Default / carry_forward: Store surplus into customer's advance balance (pre-paid wallet for next visit)
+        // Rule: Any surplus MUST first settle any past unpaid credits on the customer's account!
+        const { settledDebt, remainingAdvance } = await applyAdvanceTowardsDebt(
+          visit.customerId,
+          totalSurplus,
+          paymentMethod || 'Cash'
+        );
+
+        if (remainingAdvance > 0) {
+          await prisma.customer.update({
+            where: { id: visit.customerId },
+            data: { advanceBalance: { increment: remainingAdvance } }
+          });
+        }
+
+        if (priorSurplus > 0) {
+          await prisma.payment.create({
+            data: {
+              customerId: visit.customerId,
+              visitId: visit.id,
+              amount: -priorSurplus,
+              method: 'Advance Deposit Transfer',
+              type: 'transferred_to_advance_balance'
+            }
+          });
+          finalPaidAmount = visitTotal;
+        }
+
+        if (unallocatedExcess > 0 && remainingAdvance > 0) {
+          await prisma.payment.create({
+            data: {
+              customerId: visit.customerId,
+              visitId: visit.id,
+              amount: remainingAdvance,
+              method: paymentMethod || 'Cash',
+              type: 'advance_deposit'
+            }
+          });
+        }
+      }
+    }
 
     // 4. Record credit (unpaid amount) if any - WITH STRICT WALK-IN CREDIT SHIELD
     let recordedCredit = 0;
@@ -930,7 +1077,7 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
     }
 
     // 5. Update Visit record
-    const paymentStatus = remainingBalance === 0 ? 'paid' : (totalPaid > 0 ? 'partially_paid' : 'credit');
+    const paymentStatus = remainingBalance === 0 ? 'paid' : (totalPaidBeforeSurplus > 0 ? 'partially_paid' : 'credit');
     const updatedVisit = await prisma.visit.update({
       where: { id: visitId },
       data: {
@@ -939,7 +1086,7 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
         itemsTotal,
         tablesTotal,
         visitTotal,
-        paidAmount: totalPaid,
+        paidAmount: finalPaidAmount,
         balanceDue: remainingBalance,
         paymentStatus
       },
@@ -973,10 +1120,125 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
       });
     }
 
+    // 7. Enforce strict mutual exclusivity between advanceBalance and unpaid debts
+    await reconcileCustomerWallet(visit.customerId);
+
     broadcast({ type: 'VISIT_CLOSE', visit: updatedVisit, session: updatedVisit });
     res.json(updatedVisit);
   } catch (error: any) {
     console.error('Error closing visit:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 8c. POST /api/visits/:id/apply-advance-balance - Apply customer's pre-paid advance balance (wallet deposit) to this visit
+router.post('/:id/apply-advance-balance', authenticateToken, async (req: any, res) => {
+  try {
+    const visitId = req.params.id;
+    const visit = await prisma.visit.findUnique({
+      where: { id: visitId },
+      include: { customer: true, payments: true, orders: true, tablePlays: true }
+    });
+    if (!visit) return res.status(404).json({ error: 'Visit not found' });
+    if (visit.status !== 'active') return res.status(400).json({ error: 'Visit is not active' });
+
+    const cust = await prisma.customer.findUnique({ where: { id: visit.customerId } });
+    if (!cust || cust.advanceBalance <= 0) {
+      return res.status(400).json({ error: 'Customer has no available advance balance to apply' });
+    }
+
+    const itemsTotal = visit.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
+    const tablesTotal = visit.tablePlays.reduce((sum, p) => sum + p.cost, 0);
+    const visitTotal = itemsTotal + tablesTotal + visit.customAmount;
+    const priorPaid = visit.payments.reduce((sum, p) => sum + p.amount, 0);
+    const balanceDue = Math.max(0, visitTotal - priorPaid);
+
+    if (balanceDue <= 0) {
+      return res.status(400).json({ error: 'Visit already has no remaining balance due' });
+    }
+
+    const toDeduct = Math.min(balanceDue, cust.advanceBalance);
+
+    const [updatedCust, payment, updatedVisit] = await prisma.$transaction([
+      prisma.customer.update({
+        where: { id: cust.id },
+        data: { advanceBalance: { decrement: toDeduct } }
+      }),
+      prisma.payment.create({
+        data: {
+          customerId: cust.id,
+          visitId: visit.id,
+          amount: toDeduct,
+          method: 'Advance Deposit',
+          type: 'advance_deduction'
+        }
+      }),
+      prisma.visit.update({
+        where: { id: visit.id },
+        data: {
+          paidAmount: { increment: toDeduct },
+          balanceDue: Math.max(0, balanceDue - toDeduct)
+        },
+        include: { customer: true, payments: true, orders: true, tablePlays: true }
+      })
+    ]);
+
+    broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit });
+    res.json({ success: true, appliedAmount: toDeduct, remainingAdvanceBalance: updatedCust.advanceBalance, visit: updatedVisit });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 8d. POST /api/visits/:id/advance - Record upfront advance payment on an active visit
+router.post('/:id/advance', authenticateToken, async (req: any, res) => {
+  try {
+    const visitId = req.params.id;
+    const { amount, method, notes } = req.body;
+    const numAmount = parseFloat(amount);
+    if (isNaN(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: 'Valid advance payment amount is required' });
+    }
+
+    const visit = await prisma.visit.findUnique({
+      where: { id: visitId },
+      include: { customer: true, payments: true, orders: true, tablePlays: true }
+    });
+    if (!visit) return res.status(404).json({ error: 'Visit not found' });
+    if (visit.status !== 'active') return res.status(400).json({ error: 'Visit is not active' });
+
+    // Step 1: If customer has outstanding Udhar from past visits, advance settles debt first!
+    const { settledDebt, remainingAdvance } = await applyAdvanceTowardsDebt(
+      visit.customerId,
+      numAmount,
+      method || 'Cash'
+    );
+
+    let payment = null;
+    if (remainingAdvance > 0) {
+      payment = await prisma.payment.create({
+        data: {
+          customerId: visit.customerId,
+          visitId: visit.id,
+          amount: remainingAdvance,
+          method: method || 'Cash',
+          type: 'visit_payment'
+        }
+      });
+    }
+
+    const updatedVisit = await prisma.visit.update({
+      where: { id: visit.id },
+      data: {
+        paidAmount: { increment: remainingAdvance },
+        balanceDue: Math.max(0, visit.visitTotal - (visit.paidAmount + remainingAdvance))
+      },
+      include: { customer: true, payments: true, orders: true, tablePlays: true }
+    });
+
+    broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit });
+    res.json({ success: true, payment, settledDebt, depositedToVisit: remainingAdvance, visit: updatedVisit });
+  } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
