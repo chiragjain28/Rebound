@@ -62,10 +62,11 @@ export const api = {
     });
     return handleResponse(res);
   },
-  delete: async (endpoint: string) => {
+  delete: async (endpoint: string, body?: any) => {
     const res = await fetch(`${API_URL}${endpoint}`, {
       method: 'DELETE',
-      headers: getHeaders()
+      headers: getHeaders(),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {})
     });
     return handleResponse(res);
   }

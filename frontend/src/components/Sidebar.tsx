@@ -18,6 +18,7 @@ import {
   Menu,
   X,
   QrCode,
+  Database,
 } from 'lucide-react';
 import { AddItemsModal } from './AddItemsModal';
 import { AddTablesModal } from './AddTablesModal';
@@ -96,6 +97,12 @@ export const Sidebar: React.FC = () => {
             href: '/analytics',
             Icon: BarChart3,
             isActive: pathname?.startsWith('/analytics') ?? false,
+          },
+          {
+            label: 'Database Operation',
+            href: '/database',
+            Icon: Database,
+            isActive: pathname?.startsWith('/database') ?? false,
           },
         ]
       : []),
