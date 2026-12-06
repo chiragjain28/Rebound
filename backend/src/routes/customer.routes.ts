@@ -412,7 +412,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         timeStr: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         visitId: cs.visitId,
         visitNumber,
-        context: cs.visitId ? `Paid during Visit #${visitNumber || ''} checkout` : 'Direct Counter Udhar Settlement',
+        context: cs.visitId ? `Paid during Visit #${visitNumber || ''} checkout` : 'Direct Counter Credit Settlement',
         createdAt: cs.createdAt
       };
     });
@@ -445,7 +445,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         sessionId: v?.id || c.visitId || null,
         visitNumber,
         isManual: !v,
-        notes: c.notes || (c.visitId ? `Visit #${visitNumber}` : 'Credit Balance'),
+        notes: (c.notes === 'Historical Opening Udhar' ? 'Historical Opening Credit' : c.notes) || (c.visitId ? `Visit #${visitNumber}` : 'Credit Balance'),
         visitTotal: v?.visitTotal || null,
         visitStatus: v?.status || null
       };
@@ -642,7 +642,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         formattedDate: formatPassbookDate(cr.createdAt),
         timeStr: formatPassbookTime(cr.createdAt),
         title: 'Manual Credit Charge',
-        subtitle: cr.notes || 'Added directly to account balance',
+        subtitle: (cr.notes === 'Historical Opening Udhar' ? 'Historical Opening Credit' : cr.notes) || 'Added directly to account balance',
         method: null,
         billAmount: Math.round(cr.amount * 100) / 100,
         paidAmount: 0,

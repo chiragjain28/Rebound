@@ -62,8 +62,8 @@ export default function UdharLedgerPage() {
       setTotalDebtors(res.total || 0);
       setTotalPages(res.totalPages || 1);
     } catch (err: any) {
-      console.error('Failed to load udhar ledger:', err);
-      setError(err.message || 'Failed to load udhar ledger.');
+      console.error('Failed to load credit ledger:', err);
+      setError(err.message || 'Failed to load credit ledger.');
     } finally {
       setLoading(false);
     }

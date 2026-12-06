@@ -1083,7 +1083,7 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
       const customerPhone = visit.customer?.phone || '';
       if (customerPhone.startsWith('WALK-') || customerPhone.replace(/\D/g, '').length < 10) {
         return res.status(400).json({
-          error: `Credit (Udhar) cannot be extended to an unregistered walk-in customer (${visit.customer?.name || 'Customer'}). Please register this customer with their 10-digit mobile number before extending credit, or settle the remaining balance of ₹${remainingBalance.toFixed(2)} in full via Cash or UPI.`
+          error: `Credit cannot be extended to an unregistered walk-in customer (${visit.customer?.name || 'Customer'}). Please register this customer with their 10-digit mobile number before extending credit, or settle the remaining balance of ₹${remainingBalance.toFixed(2)} in full via Cash or UPI.`
         });
       }
 

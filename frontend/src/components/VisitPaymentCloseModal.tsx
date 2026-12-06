@@ -139,7 +139,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
         return;
       }
       if (isWalkIn && remainingVisitBalance > 0) {
-        setError(`Credit (Udhar) cannot be extended to an unregistered walk-in customer. Settle in full via Cash or UPI, or click "Register Customer" to add their mobile number.`);
+        setError(`Credit cannot be extended to an unregistered walk-in customer. Settle in full via Cash or UPI, or click "Register Customer" to add their mobile number.`);
         return;
       }
     }
@@ -155,14 +155,14 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
       let notes = 'Full payment';
       if (isWalletCoveringVisit) {
         if (numAmount >= creditDue && hasCredit) {
-          notes = `Full settlement of previous udhar (₹${creditDue.toFixed(2)}); Visit #${visitId} covered by pre-paid wallet (₹${visitTotal.toFixed(2)})`;
+          notes = `Full settlement of previous credit (₹${creditDue.toFixed(2)}); Visit #${visitId} covered by pre-paid wallet (₹${visitTotal.toFixed(2)})`;
         } else if (numAmount > 0) {
-          notes = `Partial settlement of udhar (₹${numAmount.toFixed(2)}); Visit #${visitId} covered by pre-paid wallet (₹${visitTotal.toFixed(2)})`;
+          notes = `Partial settlement of credit (₹${numAmount.toFixed(2)}); Visit #${visitId} covered by pre-paid wallet (₹${visitTotal.toFixed(2)})`;
         } else {
           notes = `Visit #${visitId} closed via pre-paid wallet deposit (₹${visitTotal.toFixed(2)})`;
         }
       } else if (numAmount >= grandTotal && hasCredit) {
-        notes = `Full settlement of Visit #${visitId} (₹${effectiveVisitDue.toFixed(2)}) and previous udhar (₹${creditDue.toFixed(2)})`;
+        notes = `Full settlement of Visit #${visitId} (₹${effectiveVisitDue.toFixed(2)}) and previous credit (₹${creditDue.toFixed(2)})`;
       } else if (numAmount > effectiveVisitDue) {
         notes = `Visit #${visitId} paid in full (₹${effectiveVisitDue.toFixed(2)}); ₹${payForCredit.toFixed(2)} applied to past credit`;
       } else if (remainingVisitBalance > 0) {
@@ -247,7 +247,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {effectiveVisitDue > 0 ? `Clear All (₹${grandTotal.toFixed(2)})` : `Clear Udhar (₹${grandTotal.toFixed(2)})`}
+                {effectiveVisitDue > 0 ? `Clear All (₹${grandTotal.toFixed(2)})` : `Clear Credit (₹${grandTotal.toFixed(2)})`}
               </button>
             )}
 
@@ -274,11 +274,11 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
-              {effectiveVisitDue === 0 ? 'Partial Udhar' : 'Custom'}
+              {effectiveVisitDue === 0 ? 'Partial Credit' : 'Custom'}
             </button>
           </div>
 
-          {/* Mode 1: Clear All (Visit + Past Udhar) */}
+          {/* Mode 1: Clear All (Visit + Past Credit) */}
           {mode === 'all' && (
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2">
               <div className="flex justify-between items-center text-xs text-slate-600 font-mono">
@@ -288,7 +288,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                 </span>
               </div>
               <div className="flex justify-between items-center text-xs text-slate-600 font-mono">
-                <span>Previous Udhar (Credit):</span>
+                <span>Previous Credit:</span>
                 <span className="font-bold text-amber-700">₹{creditDue.toFixed(2)}</span>
               </div>
               <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
@@ -301,7 +301,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
               </div>
               <p className="text-[11px] text-emerald-700 font-medium pt-1">
                 {effectiveVisitDue === 0
-                  ? 'Visit bill covered by wallet deposit. Wipe out entire previous udhar on account.'
+                  ? 'Visit bill covered by wallet deposit. Wipe out entire previous credit on account.'
                   : 'Settle visit bill and wipe out entire previous balance on account.'}
               </p>
             </div>
@@ -330,7 +330,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
               </div>
               {hasCredit && (
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-xs text-slate-500 font-mono">
-                  <span>Previous Udhar Remaining:</span>
+                  <span>Previous Credit Remaining:</span>
                   <span className="font-bold text-amber-700">₹{creditDue.toFixed(2)}</span>
                 </div>
               )}
@@ -381,7 +381,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                     onClick={() => setAmountInput(grandTotal.toFixed(2))}
                     className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-mono font-bold transition-colors cursor-pointer"
                   >
-                    {effectiveVisitDue > 0 ? `All: ₹${grandTotal.toFixed(2)}` : `Udhar: ₹${grandTotal.toFixed(2)}`}
+                    {effectiveVisitDue > 0 ? `All: ₹${grandTotal.toFixed(2)}` : `Credit: ₹${grandTotal.toFixed(2)}`}
                   </button>
                 )}
               </div>
@@ -396,7 +396,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                 </div>
                 {hasCredit && (
                   <div className="flex justify-between text-slate-600">
-                    <span>Previous Udhar:</span>
+                    <span>Previous Credit:</span>
                     <span className="font-bold text-amber-700">₹{creditDue.toFixed(2)}</span>
                   </div>
                 )}
@@ -422,7 +422,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                       <span>Breakdown:</span>
                       <span>
                         {remainingVisitBalance > 0 ? `₹${remainingVisitBalance.toFixed(2)} visit` : 'Visit paid'}
-                        {remainingCreditDue > 0 ? ` • ₹${remainingCreditDue.toFixed(2)} past udhar` : ''}
+                        {remainingCreditDue > 0 ? ` • ₹${remainingCreditDue.toFixed(2)} past credit` : ''}
                       </span>
                     </div>
                   )}
@@ -566,7 +566,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                   <span>
                     {effectiveVisitDue > 0
                       ? `Confirm Total Settle (₹${grandTotal.toFixed(2)})`
-                      : `Settle Udhar & Close (₹${grandTotal.toFixed(2)})`}
+                      : `Settle Credit & Close (₹${grandTotal.toFixed(2)})`}
                   </span>
                 </>
               ) : mode === 'visit' ? (

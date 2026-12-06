@@ -2328,10 +2328,10 @@ function CustomerPageContent() {
                                   </div>
                                 )}
 
-                                {/* 4c. Paid towards Past Udhar (Credit Settlement) */}
+                                {/* 4c. Paid towards Past Credit Settlement */}
                                 {Boolean(selectedVisit?.creditSettledAmount && selectedVisit.creditSettledAmount > 0) && (
                                   <div className="flex items-center justify-between py-1 text-blue-700 font-semibold border-b border-slate-100">
-                                    <span>Paid towards Past Udhar (Debt):</span>
+                                    <span>Paid towards Past Credit (Debt):</span>
                                     <span className="font-mono text-sm font-bold text-blue-700">₹{selectedVisit.creditSettledAmount.toFixed(2)}</span>
                                   </div>
                                 )}
@@ -2379,10 +2379,10 @@ function CustomerPageContent() {
                                   </div>
                                 ) : null}
 
-                                {/* 6. Previous Udhar / Credit (ONLY shown for active visit when customer owes past credit from prior visits) */}
+                                {/* 6. Previous Credit (ONLY shown for active visit when customer owes past credit from prior visits) */}
                                 {isSelectedVisitActive && customerCreditDue > 0 && (
                                   <div className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900">
-                                    <span className="font-medium">+ Previous Outstanding Udhar (Credit):</span>
+                                    <span className="font-medium">+ Previous Outstanding Credit:</span>
                                     <span className="font-mono text-sm font-bold text-amber-900">+₹{customerCreditDue.toFixed(2)}</span>
                                   </div>
                                 )}
@@ -2394,13 +2394,13 @@ function CustomerPageContent() {
                                       {!isSelectedVisitActive && selectedVisitBalanceDue === 0
                                         ? "Final Balance:"
                                         : !isSelectedVisitActive
-                                        ? "Unpaid Balance (Recorded to Udhar):"
+                                        ? "Unpaid Balance (Recorded to Credit):"
                                         : selectedVisitSurplusAdvance > 0
                                         ? "Surplus Change Due to Customer:"
                                         : (isSelectedVisitActive && isWalletCoveringVisit && customerCreditDue > 0)
-                                        ? "Total to Collect (Outstanding Udhar):"
+                                        ? "Total to Collect (Outstanding Credit):"
                                         : (isSelectedVisitActive && customerCreditDue > 0)
-                                        ? "Total to Collect (Visit + Udhar):"
+                                        ? "Total to Collect (Visit + Credit):"
                                         : (isSelectedVisitActive && isWalletCoveringVisit)
                                         ? "Total to Collect:"
                                         : selectedVisitBalanceDue > 0
@@ -2413,13 +2413,13 @@ function CustomerPageContent() {
                                       </span>
                                     ) : (isSelectedVisitActive && isWalletCoveringVisit && customerCreditDue > 0) ? (
                                       <span className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                        ₹{customerCreditDue.toFixed(2)} previous udhar (Visit bill ₹{selectedVisitBalanceDue.toFixed(2)} covered by wallet)
+                                        ₹{customerCreditDue.toFixed(2)} previous credit (Visit bill ₹{selectedVisitBalanceDue.toFixed(2)} covered by wallet)
                                       </span>
                                     ) : (isSelectedVisitActive && customerCreditDue > 0) ? (
                                       <span className="text-[11px] text-slate-500 font-mono mt-0.5">
                                         {customerAdvanceWalletBalance > 0
-                                          ? `₹${visitDueAfterWallet.toFixed(2)} visit (₹${customerAdvanceWalletBalance.toFixed(2)} from wallet) + ₹${customerCreditDue.toFixed(2)} previous udhar`
-                                          : `₹${selectedVisitBalanceDue.toFixed(2)} visit + ₹${customerCreditDue.toFixed(2)} previous udhar`}
+                                          ? `₹${visitDueAfterWallet.toFixed(2)} visit (₹${customerAdvanceWalletBalance.toFixed(2)} from wallet) + ₹${customerCreditDue.toFixed(2)} previous credit`
+                                          : `₹${selectedVisitBalanceDue.toFixed(2)} visit + ₹${customerCreditDue.toFixed(2)} previous credit`}
                                       </span>
                                     ) : (isSelectedVisitActive && isWalletCoveringVisit && selectedVisitBalanceDue > 0) ? (
                                       <span className="text-[11px] text-emerald-700 font-mono mt-0.5">
@@ -2524,7 +2524,7 @@ function CustomerPageContent() {
                                           className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-2"
                                         >
                                           <CheckCircle2 className="w-4 h-4 text-white" />
-                                          <span>Pay Outstanding Udhar (₹{customerCreditDue.toFixed(2)}) &amp; Close</span>
+                                          <span>Pay Outstanding Credit (₹{customerCreditDue.toFixed(2)}) &amp; Close</span>
                                         </button>
 
                                         <button
@@ -2532,7 +2532,7 @@ function CustomerPageContent() {
                                           onClick={() => setShowSettleModal(true)}
                                           className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 active:scale-95 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-1.5"
                                         >
-                                          <span>Settle Udhar Only (₹{customerCreditDue.toFixed(2)})</span>
+                                          <span>Settle Credit Only (₹{customerCreditDue.toFixed(2)})</span>
                                         </button>
                                       </>
                                     )}
@@ -2597,7 +2597,7 @@ function CustomerPageContent() {
                                         onClick={() => setShowSettleModal(true)}
                                         className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
                                       >
-                                        <span>Settle Outstanding Udhar (₹{customerCreditDue.toFixed(2)})</span>
+                                        <span>Settle Outstanding Credit (₹{customerCreditDue.toFixed(2)})</span>
                                       </button>
                                     )}
                                   </div>
@@ -3975,7 +3975,7 @@ function CustomerPageContent() {
               <span>
                 {udharModalTab === 'balances'
                   ? 'Click any unpaid visit to jump to its date and inspect the full bill.'
-                  : 'Complete audit log of every payment made towards settling udhar debts.'}
+                  : 'Complete audit log of every payment made towards settling credit balances.'}
               </span>
             </div>
 
@@ -4030,7 +4030,7 @@ function CustomerPageContent() {
                             </p>
                             {isPartiallySettled && (
                               <p className="text-[11px] text-slate-500 font-mono mt-1">
-                                Original Udhar: <span className="line-through text-slate-400">₹{item.amount.toFixed(2)}</span> • Remaining Due: <strong className="text-rose-700 font-bold">₹{due.toFixed(2)}</strong>
+                                Original Credit: <span className="line-through text-slate-400">₹{item.amount.toFixed(2)}</span> • Remaining Due: <strong className="text-rose-700 font-bold">₹{due.toFixed(2)}</strong>
                               </p>
                             )}
                           </div>
