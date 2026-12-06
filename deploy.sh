@@ -16,7 +16,11 @@ SNAP_HOST_DIR="./snapshots/${STAMP}"
 echo ">>> [1/4] Taking pre-deploy production snapshot into ${SNAP_HOST_DIR} ..."
 if docker ps --format '{{.Names}}' | grep -q '^rebound-backend$'; then
   mkdir -p "${SNAP_HOST_DIR}"
-  docker exec -e SNAPSHOT_DIR="/app/backend/snapshots/${STAMP}" rebound-backend node scripts/snapshot_prod.js
+  if docker exec rebound-backend test -f scripts/snapshot_prod.js; then
+    docker exec -e SNAPSHOT_DIR="/app/backend/snapshots/${STAMP}" rebound-backend node scripts/snapshot_prod.js
+  else
+    echo "ℹ️  snapshot_prod.js not in current container yet; will be available after this rebuild."
+  fi
   if docker ps --format '{{.Names}}' | grep -q '^rebound-postgres$'; then
     docker exec rebound-postgres pg_dump -U "${POSTGRES_USER:-rebound}" -F c "${POSTGRES_DB:-rebound_prod}" > "${SNAP_HOST_DIR}/rebound_prod.dump"
     echo "✅ Saved full PostgreSQL backup: ${SNAP_HOST_DIR}/rebound_prod.dump"
