@@ -9,12 +9,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 # Root package.json satisfies "rebound-erp": "file:.." dependency in backend/package.json
 COPY package.json ./package.json
 COPY backend/package.json backend/package-lock.json ./backend/
+COPY backend/prisma ./backend/prisma
 
 WORKDIR /app/backend
 RUN npm ci
 
 COPY backend/ ./
-RUN npx prisma generate && npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev && npx prisma generate
 
 FROM node:20-bookworm-slim AS runner
 WORKDIR /app/backend
