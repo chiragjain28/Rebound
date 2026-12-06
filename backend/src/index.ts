@@ -23,6 +23,7 @@ import reviewRoutes from './routes/review.routes';
 import databaseRoutes from './routes/database.routes';
 import { initNightlyAutoCloseJob } from './jobs/nightlyAutoClose';
 import { reconcileAllCustomers } from './services/walletReconciliation.service';
+import { ensureActiveTableUniqueIndex } from './utils/tableLock';
 
 // Load .env.local first (dev overrides), then fallback to .env (prod defaults)
 dotenv.config({ path: '.env.local', override: true });
@@ -118,6 +119,7 @@ server.listen(port, async () => {
     console.log('[DB] Local PostgreSQL connected successfully.');
     initNightlyAutoCloseJob();
     await reconcileAllCustomers();
+    await ensureActiveTableUniqueIndex(prisma);
   } catch (err) {
     console.warn('[DB] Warning: Cannot reach database server (' + (err.message || err) + ').');
     console.warn("[DB] Ensure local PostgreSQL is running (run 'npm run db:start').");

@@ -2,6 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../index';
 import { authenticateToken } from '../middleware/auth';
 import { broadcast } from '../websocket';
+import {
+  lockTableForAssignment,
+  getTableAssignmentErrorStatus,
+  TableAssignmentError
+} from '../utils/tableLock';
 
 const router = Router();
 
@@ -46,136 +51,119 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
     const { customerId, customerName, customerPhone, playerCount, startTime, endTime } = req.body;
     const staffUsername = req.user?.username || 'chirag';
 
-    // 1. Verify table
-    const table = await prisma.table.findUnique({
-      where: { id: tableId }
-    });
-    if (!table) {
-      return res.status(404).json({ error: 'Table not found' });
-    }
+    const { customer, visit, tablePlay, updatedTable } = await prisma.$transaction(async (tx) => {
+      // 1. Lock the Table row and atomically verify no active TablePlay exists
+      const table = await lockTableForAssignment(tx, tableId);
 
-    // Verify against actual active table plays (source of truth)
-    const activePlay = await prisma.tablePlay.findFirst({
-      where: { tableId, endTime: null }
-    });
-    if (activePlay) {
-      return res.status(400).json({ error: `Table ${table.number} is already occupied` });
-    }
-
-    // 2. Identify or create customer
-    let customer: any = null;
-    if (customerId) {
-      customer = await prisma.customer.findUnique({
-        where: { id: parseInt(customerId) }
-      });
-    }
-
-    if (!customer) {
-      if (!customerName || !customerName.trim()) {
-        return res.status(400).json({ error: 'Customer name is required' });
-      }
-
-      const trimmedName = customerName.trim();
-      const trimmedPhone = customerPhone ? customerPhone.trim().replace(/\D/g, '') : '';
-
-      // Check if exists by phone if phone is provided
-      if (trimmedPhone && trimmedPhone.length >= 10) {
-        customer = await prisma.customer.findUnique({
-          where: { phone: trimmedPhone }
+      // 2. Identify or create customer inside the transaction
+      let customer: any = null;
+      if (customerId) {
+        customer = await tx.customer.findUnique({
+          where: { id: parseInt(customerId) }
         });
       }
 
-      // Check if exists by name
       if (!customer) {
-        customer = await prisma.customer.findFirst({
-          where: { name: { equals: trimmedName, mode: 'insensitive' } }
-        });
-      }
-
-      // If still not found, create new customer
-      if (!customer) {
-        const parts = trimmedName.split(/\s+/);
-        const firstName = parts[0] || trimmedName;
-        const lastName = parts.slice(1).join(' ') || '';
-        // If no phone provided, generate unique walk-in identifier
-        const finalPhone = (trimmedPhone && trimmedPhone.length >= 10) 
-          ? trimmedPhone 
-          : `WALK-${Date.now().toString().slice(-6)}`;
-
-        customer = await prisma.customer.create({
-          data: {
-            firstName,
-            lastName,
-            name: trimmedName,
-            phone: finalPhone
-          }
-        });
-      }
-    }
-
-    // 3. Find active visit or create new one for this customer
-    let visit = await prisma.visit.findFirst({
-      where: {
-        customerId: customer.id,
-        status: 'active'
-      }
-    });
-
-    const now = new Date();
-    let playStart = now;
-    if (startTime) {
-      const parsedStart = new Date(startTime);
-      if (!isNaN(parsedStart.getTime())) {
-        playStart = parsedStart;
-      }
-    }
-
-    const parsedPlayerCount = table.gameType === 'PS4'
-      ? Math.max(1, Math.min(4, parseInt(playerCount) || 1))
-      : 1;
-
-    let playEnd: Date | null = null;
-    let finalCost = 0;
-    if (endTime) {
-      const parsedEnd = new Date(endTime);
-      if (!isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > playStart.getTime()) {
-        playEnd = parsedEnd;
-        const durationMinutes = Math.max(1, (playEnd.getTime() - playStart.getTime()) / 60000);
-        let rate = table.ratePerHour || (table.gameType === 'MidSnooker' ? 220 : 160);
-        if (table.gameType === 'PS4') {
-          rate = parsedPlayerCount === 1 ? 80 : parsedPlayerCount === 2 ? 150 : 200;
+        if (!customerName || !customerName.trim()) {
+          throw new TableAssignmentError('Customer name is required', 400);
         }
-        finalCost = Math.round((durationMinutes / 60) * rate);
+
+        const trimmedName = customerName.trim();
+        const trimmedPhone = customerPhone ? customerPhone.trim().replace(/\D/g, '') : '';
+
+        if (trimmedPhone && trimmedPhone.length >= 10) {
+          customer = await tx.customer.findUnique({
+            where: { phone: trimmedPhone }
+          });
+        }
+
+        if (!customer) {
+          customer = await tx.customer.findFirst({
+            where: { name: { equals: trimmedName, mode: 'insensitive' } }
+          });
+        }
+
+        if (!customer) {
+          const parts = trimmedName.split(/\s+/);
+          const firstName = parts[0] || trimmedName;
+          const lastName = parts.slice(1).join(' ') || '';
+          const finalPhone = (trimmedPhone && trimmedPhone.length >= 10)
+            ? trimmedPhone
+            : `WALK-${Date.now().toString().slice(-6)}`;
+
+          customer = await tx.customer.create({
+            data: {
+              firstName,
+              lastName,
+              name: trimmedName,
+              phone: finalPhone
+            }
+          });
+        }
       }
-    }
 
-    const isFinished = Boolean(playEnd && playEnd.getTime() <= now.getTime());
-
-    if (!visit) {
-      const pad = (n: number) => n.toString().padStart(2, '0');
-      const timestamp = `${pad(now.getDate())}${pad(now.getMonth() + 1)}${now.getFullYear()}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      const cleanName = customer.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const visitId = `${timestamp}_${cleanName}`;
-
-      visit = await prisma.visit.create({
-        data: {
-          id: visitId,
+      // 3. Find active visit or create new one for this customer
+      let visit = await tx.visit.findFirst({
+        where: {
           customerId: customer.id,
-          staffUsername,
-          startTime: playStart < now ? playStart : now,
           status: 'active'
         }
       });
 
-      await prisma.customer.update({
-        where: { id: customer.id },
-        data: { totalVisits: { increment: 1 } }
-      });
-    }
+      const now = new Date();
+      let playStart = now;
+      if (startTime) {
+        const parsedStart = new Date(startTime);
+        if (!isNaN(parsedStart.getTime())) {
+          playStart = parsedStart;
+        }
+      }
 
-    // 4. Create table play record and mark table occupied
-    const [tablePlay, updatedTable] = await prisma.$transaction([
-      prisma.tablePlay.create({
+      const parsedPlayerCount = table.gameType === 'PS4'
+        ? Math.max(1, Math.min(4, parseInt(playerCount) || 1))
+        : 1;
+
+      let playEnd: Date | null = null;
+      let finalCost = 0;
+      if (endTime) {
+        const parsedEnd = new Date(endTime);
+        if (!isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > playStart.getTime()) {
+          playEnd = parsedEnd;
+          const durationMinutes = Math.max(1, (playEnd.getTime() - playStart.getTime()) / 60000);
+          let rate = Number(table.ratePerHour) || (table.gameType === 'MidSnooker' ? 220 : 160);
+          if (table.gameType === 'PS4') {
+            rate = parsedPlayerCount === 1 ? 80 : parsedPlayerCount === 2 ? 150 : 200;
+          }
+          finalCost = Math.round((durationMinutes / 60) * rate);
+        }
+      }
+
+      const isFinished = Boolean(playEnd && playEnd.getTime() <= now.getTime());
+
+      if (!visit) {
+        const pad = (n: number) => n.toString().padStart(2, '0');
+        const timestamp = `${pad(now.getDate())}${pad(now.getMonth() + 1)}${now.getFullYear()}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        const cleanName = customer.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const visitId = `${timestamp}_${cleanName}`;
+
+        visit = await tx.visit.create({
+          data: {
+            id: visitId,
+            customerId: customer.id,
+            staffUsername,
+            startTime: playStart < now ? playStart : now,
+            status: 'active'
+          }
+        });
+
+        await tx.customer.update({
+          where: { id: customer.id },
+          data: { totalVisits: { increment: 1 } }
+        });
+      }
+
+      // 4. Create table play record and mark table occupied
+      const tablePlay = await tx.tablePlay.create({
         data: {
           visitId: visit.id,
           tableId: table.id,
@@ -187,28 +175,29 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
           createdBy: staffUsername
         },
         include: { table: true }
-      }),
-      prisma.table.update({
+      });
+
+      const updatedTable = await tx.table.update({
         where: { id: table.id },
         data: { status: isFinished ? 'available' : 'occupied' }
-      })
-    ]);
+      });
 
-    if (isFinished && finalCost > 0) {
-      await prisma.visit.update({
-        where: { id: visit.id },
-        data: {
-          tablesTotal: { increment: finalCost },
-          visitTotal: { increment: finalCost },
-          balanceDue: { increment: finalCost }
-        }
-      });
-    } else {
-      await prisma.visit.update({
-        where: { id: visit.id },
-        data: { updatedAt: new Date() }
-      });
-    }
+      const updatedVisit = isFinished && finalCost > 0
+        ? await tx.visit.update({
+            where: { id: visit.id },
+            data: {
+              tablesTotal: { increment: finalCost },
+              visitTotal: { increment: finalCost },
+              balanceDue: { increment: finalCost }
+            }
+          })
+        : await tx.visit.update({
+            where: { id: visit.id },
+            data: { updatedAt: new Date() }
+          });
+
+      return { customer, visit: updatedVisit, tablePlay, updatedTable };
+    });
 
     broadcast({ type: 'TABLE_UPDATE', table: updatedTable });
     broadcast({ type: 'TABLE_PLAY_START', play: tablePlay, visitId: visit.id });
@@ -223,8 +212,11 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
       table: updatedTable
     });
   } catch (error: any) {
-    console.error('Error assigning table:', error);
-    res.status(500).json({ error: error.message });
+    const { status, message } = getTableAssignmentErrorStatus(error);
+    if (status >= 500) {
+      console.error('Error assigning table:', error);
+    }
+    res.status(status).json({ error: message });
   }
 });
 

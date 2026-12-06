@@ -67,6 +67,8 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
   const [error, setError] = useState('');
 
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const submittingRef = useRef(false);
+  const isBusy = assigningId !== null || submittingNew;
 
   // Live customer search
   useEffect(() => {
@@ -153,6 +155,8 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
 
   // Assign to existing customer
   const handleAssignExisting = async (customer: CustomerSuggestion, immediate: boolean = false) => {
+    if (submittingRef.current || assigningId !== null || submittingNew) return;
+    submittingRef.current = true;
     try {
       setError('');
       setAssigningId(customer.id);
@@ -177,12 +181,14 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
     } catch (err: any) {
       setError(err.message || 'Failed to assign table to customer');
       setAssigningId(null);
+      submittingRef.current = false;
     }
   };
 
   // Assign to new customer
   const handleAssignNew = async (e: React.FormEvent, immediate: boolean = false) => {
     e.preventDefault();
+    if (submittingRef.current || assigningId !== null || submittingNew) return;
     setError('');
 
     const cleanName = newName.trim();
@@ -198,6 +204,7 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
       return;
     }
 
+    submittingRef.current = true;
     try {
       setSubmittingNew(true);
       const times = immediate ? { startTimeStr: undefined, endTimeStr: undefined } : computeAssignTimes();
@@ -220,6 +227,7 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
     } catch (err: any) {
       setError(err.message || 'Failed to register customer and start table');
       setSubmittingNew(false);
+      submittingRef.current = false;
     }
   };
 
@@ -476,8 +484,10 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
                   searchResults.map((cust) => (
                     <div
                       key={cust.id}
-                      onClick={() => handleAssignExisting(cust)}
-                      className="p-3 hover:bg-slate-100 cursor-pointer flex items-center justify-between transition-colors group"
+                      onClick={() => { if (!isBusy) handleAssignExisting(cust); }}
+                      className={`p-3 flex items-center justify-between transition-colors group ${
+                        isBusy ? 'opacity-60 pointer-events-none' : 'hover:bg-slate-100 cursor-pointer'
+                      }`}
                     >
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs group-hover:scale-105 transition-transform">
@@ -501,17 +511,20 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
                             e.stopPropagation();
                             handleAssignExisting(cust, true);
                           }}
-                          disabled={assigningId === cust.id}
-                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg transition-all cursor-pointer"
+                          disabled={isBusy}
+                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg transition-all cursor-pointer disabled:opacity-50"
                           title="Start now with live timer"
                         >
                           Start Now
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleAssignExisting(cust, false)}
-                          disabled={assigningId === cust.id}
-                          className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 shadow-2xs group-hover:bg-blue-600 transition-all cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAssignExisting(cust, false);
+                          }}
+                          disabled={isBusy}
+                          className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 shadow-2xs group-hover:bg-blue-600 transition-all cursor-pointer disabled:opacity-50"
                         >
                           {assigningId === cust.id ? (
                             <>
@@ -598,15 +611,15 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
-                disabled={submittingNew || !newName.trim()}
+                disabled={isBusy || !newName.trim()}
                 onClick={(e) => handleAssignNew(e, true)}
-                className="flex-1 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                className="flex-1 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
               >
                 <span>Start Now</span>
               </button>
               <button
                 type="submit"
-                disabled={submittingNew || !newName.trim()}
+                disabled={isBusy || !newName.trim()}
                 className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {submittingNew ? (

@@ -6,6 +6,11 @@ import { runNightlyAutoClose } from '../services/autoClose.service';
 import { getPlayHourlyRate } from '../utils/pricing';
 import { reconcileCustomerWallet, applyAdvanceTowardsDebt } from '../services/walletReconciliation.service';
 import { recalculateCustomerStats, syncVisitBalanceFromCredits } from '../utils/customerStats';
+import {
+  lockTableForAssignment,
+  getTableAssignmentErrorStatus,
+  TableAssignmentError
+} from '../utils/tableLock';
 
 const router = Router();
 
@@ -312,60 +317,52 @@ router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
   const staffUsername = req.user?.username || 'chirag';
 
   try {
-    const visit = await prisma.visit.findUnique({
-      where: { id: visitId }
-    });
+    const parsedTableId = tableId ? parseInt(tableId) : null;
 
-    if (!visit || visit.status !== 'active') {
-      return res.status(404).json({ error: 'Active visit not found' });
-    }
-
-    // Check table availability if tableId is provided
-    let table = null;
-    if (tableId) {
-      table = await prisma.table.findUnique({ where: { id: parseInt(tableId) } });
-      if (!table) return res.status(404).json({ error: 'Table not found' });
-      const activePlay = await prisma.tablePlay.findFirst({
-        where: { tableId: parseInt(tableId), endTime: null }
+    const { tablePlay, updatedTable } = await prisma.$transaction(async (tx) => {
+      const visit = await tx.visit.findUnique({
+        where: { id: visitId }
       });
-      if (activePlay) {
-        return res.status(400).json({ error: `Table ${table.number} is already occupied` });
+
+      if (!visit || visit.status !== 'active') {
+        throw new TableAssignmentError('Active visit not found', 404);
       }
-    }
 
-    const playType = gameType || table?.gameType || 'Pool';
-    const parsedPlayerCount = playType === 'PS4'
-      ? Math.max(1, Math.min(4, parseInt(playerCount) || 1))
-      : 1;
-    const now = new Date();
+      // Lock table row and verify no active TablePlay exists
+      const table = parsedTableId ? await lockTableForAssignment(tx, parsedTableId) : null;
 
-    let playStart = now;
-    if (startTime) {
-      const parsedStart = new Date(startTime);
-      if (!isNaN(parsedStart.getTime())) {
-        playStart = parsedStart;
-      }
-    }
+      const playType = gameType || table?.gameType || 'Pool';
+      const parsedPlayerCount = playType === 'PS4'
+        ? Math.max(1, Math.min(4, parseInt(playerCount) || 1))
+        : 1;
+      const now = new Date();
 
-    let playEnd: Date | null = null;
-    let finalCost = 0;
-    if (endTime) {
-      const parsedEnd = new Date(endTime);
-      if (!isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > playStart.getTime()) {
-        playEnd = parsedEnd;
-        const durationMinutes = Math.max(1, (playEnd.getTime() - playStart.getTime()) / 60000);
-        let rate = table?.ratePerHour || (playType === 'MidSnooker' ? 220 : 160);
-        if (playType === 'PS4') {
-          rate = parsedPlayerCount === 1 ? 80 : parsedPlayerCount === 2 ? 150 : 200;
+      let playStart = now;
+      if (startTime) {
+        const parsedStart = new Date(startTime);
+        if (!isNaN(parsedStart.getTime())) {
+          playStart = parsedStart;
         }
-        finalCost = Math.round((durationMinutes / 60) * rate);
       }
-    }
 
-    const isFinished = Boolean(playEnd && playEnd.getTime() <= now.getTime());
+      let playEnd: Date | null = null;
+      let finalCost = 0;
+      if (endTime) {
+        const parsedEnd = new Date(endTime);
+        if (!isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > playStart.getTime()) {
+          playEnd = parsedEnd;
+          const durationMinutes = Math.max(1, (playEnd.getTime() - playStart.getTime()) / 60000);
+          let rate = Number(table?.ratePerHour) || (playType === 'MidSnooker' ? 220 : 160);
+          if (playType === 'PS4') {
+            rate = parsedPlayerCount === 1 ? 80 : parsedPlayerCount === 2 ? 150 : 200;
+          }
+          finalCost = Math.round((durationMinutes / 60) * rate);
+        }
+      }
 
-    const [tablePlay, updatedTable] = await prisma.$transaction([
-      prisma.tablePlay.create({
+      const isFinished = Boolean(playEnd && playEnd.getTime() <= now.getTime());
+
+      const tablePlay = await tx.tablePlay.create({
         data: {
           visitId,
           tableId: table ? table.id : null,
@@ -377,37 +374,41 @@ router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
           createdBy: staffUsername
         },
         include: { table: true }
-      }),
-      ...(table ? [
-        prisma.table.update({
-          where: { id: table.id },
-          data: { status: isFinished ? 'available' : 'occupied' }
-        })
-      ] : [])
-    ]);
+      });
 
-    if (isFinished && finalCost > 0) {
-      await prisma.visit.update({
-        where: { id: visit.id },
-        data: {
-          tablesTotal: { increment: finalCost },
-          visitTotal: { increment: finalCost },
-          balanceDue: { increment: finalCost }
-        }
-      });
-    } else {
-      await prisma.visit.update({
-        where: { id: visit.id },
-        data: { updatedAt: new Date() }
-      });
-    }
+      const updatedTable = table
+        ? await tx.table.update({
+            where: { id: table.id },
+            data: { status: isFinished ? 'available' : 'occupied' }
+          })
+        : null;
+
+      if (isFinished && finalCost > 0) {
+        await tx.visit.update({
+          where: { id: visit.id },
+          data: {
+            tablesTotal: { increment: finalCost },
+            visitTotal: { increment: finalCost },
+            balanceDue: { increment: finalCost }
+          }
+        });
+      } else {
+        await tx.visit.update({
+          where: { id: visit.id },
+          data: { updatedAt: new Date() }
+        });
+      }
+
+      return { tablePlay, updatedTable };
+    });
 
     broadcast({ type: 'TABLE_PLAY_START', play: tablePlay, visitId });
     if (updatedTable) broadcast({ type: 'TABLE_UPDATE', table: updatedTable });
 
     res.status(201).json(tablePlay);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const { status, message } = getTableAssignmentErrorStatus(error);
+    res.status(status).json({ error: message });
   }
 });
 
@@ -1661,38 +1662,25 @@ router.post('/:id/switch-table', authenticateToken, async (req: any, res) => {
     }
 
     const targetTableId = parseInt(toTableId);
-
-    const visit = await prisma.visit.findUnique({
-      where: { id },
-      include: {
-        tablePlays: {
-          include: { table: true }
-        }
-      }
-    });
-
-    if (!visit || visit.status !== 'active') {
-      return res.status(404).json({ error: 'Active visit not found' });
-    }
-
-    const targetTable = await prisma.table.findUnique({
-      where: { id: targetTableId }
-    });
-
-    if (!targetTable) {
-      return res.status(404).json({ error: 'Target table does not exist' });
-    }
-
-    const activePlayOnTarget = await prisma.tablePlay.findFirst({
-      where: { tableId: parseInt(toTableId), endTime: null }
-    });
-    if (activePlayOnTarget) {
-      return res.status(400).json({ error: `Table ${targetTable.number} is currently occupied` });
-    }
-
     const now = new Date();
 
     await prisma.$transaction(async (tx) => {
+      // Lock target table row first and verify it is genuinely available
+      const targetTable = await lockTableForAssignment(tx, targetTableId);
+
+      const visit = await tx.visit.findUnique({
+        where: { id },
+        include: {
+          tablePlays: {
+            include: { table: true }
+          }
+        }
+      });
+
+      if (!visit || visit.status !== 'active') {
+        throw new TableAssignmentError('Active visit not found', 404);
+      }
+
       // 1. Close running table play
       const runningPlay = visit.tablePlays.find(tp => !tp.endTime);
       if (runningPlay) {
@@ -1750,7 +1738,8 @@ router.post('/:id/switch-table', authenticateToken, async (req: any, res) => {
     broadcast({ type: 'TABLE_SWITCHED', data: updated, session: updated });
     res.json(updated);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const { status, message } = getTableAssignmentErrorStatus(error);
+    res.status(status).json({ error: message });
   }
 });
 

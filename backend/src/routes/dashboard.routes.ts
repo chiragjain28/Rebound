@@ -203,9 +203,31 @@ router.get('/', authenticateToken, async (req, res) => {
 
 router.get('/tables', authenticateToken, async (req, res) => {
   try {
-    const tables = await prisma.table.findMany({
-      orderBy: { number: 'asc' }
-    });
+    const [tables, activePlays] = await Promise.all([
+      prisma.table.findMany({
+        orderBy: [
+          { gameType: 'asc' },
+          { number: 'asc' }
+        ]
+      }),
+      prisma.tablePlay.findMany({
+        where: { endTime: null },
+        select: { tableId: true }
+      })
+    ]);
+
+    const activeTableIds = new Set(activePlays.map(tp => tp.tableId).filter(Boolean));
+    for (const t of tables) {
+      const shouldBeOccupied = activeTableIds.has(t.id);
+      if ((t.status === 'occupied') !== shouldBeOccupied) {
+        t.status = shouldBeOccupied ? 'occupied' : 'available';
+        prisma.table.update({
+          where: { id: t.id },
+          data: { status: t.status }
+        }).catch(err => console.error(`Error auto-healing table ${t.id}:`, err));
+      }
+    }
+
     res.json(tables);
   } catch (error: any) {
     res.status(500).json({ error: error.message });

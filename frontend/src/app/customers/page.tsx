@@ -350,6 +350,7 @@ function CustomerPageContent() {
   const [floorTables, setFloorTables] = useState<any[]>([]);
   const [loadingTables, setLoadingTables] = useState(false);
   const [assigningTableId, setAssigningTableId] = useState<number | null>(null);
+  const assigningTableRef = useRef(false);
   const [ps4PlayerCount, setPs4PlayerCount] = useState<number>(1);
   const [assignTableSelected, setAssignTableSelected] = useState<any | null>(null);
   const [assignStartTimePreset, setAssignStartTimePreset] = useState<'now' | '-15m' | '-30m' | '-1h' | 'custom'>('now');
@@ -561,7 +562,8 @@ function CustomerPageContent() {
     customStart?: string,
     customEnd?: string
   ) => {
-    if (!customerData) return;
+    if (!customerData || assigningTableRef.current || assigningTableId !== null) return;
+    assigningTableRef.current = true;
     try {
       setAssigningTableId(tableId);
       await api.post(`/tables/${tableId}/assign`, {
@@ -577,8 +579,10 @@ function CustomerPageContent() {
       await loadCustomerHistory(customerData.customer.phone || String(customerData.customer.id));
     } catch (err: any) {
       alert(err.message || 'Failed to assign table');
+      loadFloorTables();
     } finally {
       setAssigningTableId(null);
+      assigningTableRef.current = false;
     }
   };
 
@@ -3638,8 +3642,8 @@ function CustomerPageContent() {
                                 e.stopPropagation();
                                 handleAssignTableToCustomer(t.id, isPS4 ? ps4PlayerCount : 1);
                               }}
-                              disabled={assigningTableId === t.id}
-                              className="px-2.5 py-1 bg-slate-900 hover:bg-blue-600 active:scale-95 text-white text-[11px] font-bold rounded-lg cursor-pointer flex items-center gap-1 shadow-2xs"
+                              disabled={assigningTableId !== null}
+                              className="px-2.5 py-1 bg-slate-900 hover:bg-blue-600 active:scale-95 disabled:opacity-50 text-white text-[11px] font-bold rounded-lg cursor-pointer flex items-center gap-1 shadow-2xs"
                               title="Start now with live timer"
                             >
                               <span>Start Now</span>
@@ -3834,8 +3838,8 @@ function CustomerPageContent() {
                         assignTableSelected.gameType === 'PS4' ? ps4PlayerCount : 1
                       );
                     }}
-                    disabled={assigningTableId === assignTableSelected.id}
-                    className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                    disabled={assigningTableId !== null}
+                    className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
                   >
                     <span>Start Now</span>
                   </button>
@@ -3843,7 +3847,7 @@ function CustomerPageContent() {
 
                 <button
                   type="button"
-                  disabled={!assignTableSelected || assigningTableId === assignTableSelected?.id}
+                  disabled={!assignTableSelected || assigningTableId !== null}
                   onClick={() => {
                     if (!assignTableSelected) return;
                     const { startTimeStr, endTimeStr } = computeAssignTimes();

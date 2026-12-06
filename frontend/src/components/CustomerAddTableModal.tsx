@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { api } from '../lib/api';
 import { Table } from '../types';
 import { X, Gamepad2, Users, Play, AlertCircle, Loader2 } from 'lucide-react';
@@ -25,10 +25,13 @@ export const CustomerAddTableModal: React.FC<CustomerAddTableModalProps> = ({
   const [ps4PlayerCount, setPs4PlayerCount] = useState<number>(1);
   const [assigningTableId, setAssigningTableId] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const submittingRef = useRef(false);
 
   const availableTables = tables.filter((t) => t.status !== 'occupied');
 
   const handleAssign = async (table: Table) => {
+    if (submittingRef.current || assigningTableId !== null) return;
+    submittingRef.current = true;
     try {
       setError('');
       setAssigningTableId(table.id);
@@ -42,6 +45,7 @@ export const CustomerAddTableModal: React.FC<CustomerAddTableModalProps> = ({
     } catch (err: any) {
       setError(err.message || 'Failed to assign table');
       setAssigningTableId(null);
+      submittingRef.current = false;
     }
   };
 

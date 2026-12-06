@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../lib/api';
 import { Table, Session } from '../types';
 import { X, ArrowRightLeft, Check, AlertCircle, Loader2 } from 'lucide-react';
@@ -17,6 +17,7 @@ export const SwitchTableModal: React.FC<SwitchTableModalProps> = ({ session, onC
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     const fetchTables = async () => {
@@ -37,11 +38,13 @@ export const SwitchTableModal: React.FC<SwitchTableModalProps> = ({ session, onC
   const availableTables = tables.filter(t => t.id !== currentTableId && t.status === 'available');
 
   const handleSwitch = async () => {
+    if (submittingRef.current || submitting) return;
     if (!selectedTableId) {
       setError('Please choose a target table');
       return;
     }
 
+    submittingRef.current = true;
     try {
       setSubmitting(true);
       setError('');
@@ -52,6 +55,7 @@ export const SwitchTableModal: React.FC<SwitchTableModalProps> = ({ session, onC
       onClose();
     } catch (err: any) {
       setError(err.message || 'Failed to switch table');
+      submittingRef.current = false;
     } finally {
       setSubmitting(false);
     }
