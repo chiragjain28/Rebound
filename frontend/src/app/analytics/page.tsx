@@ -25,7 +25,8 @@ import {
   Flame,
   Activity,
   X,
-  Filter
+  Filter,
+  Trophy
 } from 'lucide-react';
 import { AnalyticsLineCharts, ChartDataPoint } from '../../components/analytics/AnalyticsLineCharts';
 
@@ -72,6 +73,15 @@ interface AnalyticsData {
     quantity: number;
     revenue: number;
   }[];
+  topCustomers?: {
+    customerId: number | null;
+    name: string;
+    phone: string;
+    totalSpent: number;
+    tablesSpent: number;
+    cafeSpent: number;
+    visitsCount: number;
+  }[];
   dailyTrend: {
     date: string;
     isoDate?: string;
@@ -97,13 +107,20 @@ export default function AnalyticsPage() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
 
-  const [filterType, setFilterType] = useState<'preset' | 'date' | 'month'>('preset');
-  const [range, setRange] = useState<'today' | '7days' | 'month'>('month');
-  const [selectedDate, setSelectedDate] = useState<string>('');
-  const [selectedMonth, setSelectedMonth] = useState<string>('');
+  const getTodayIsoDate = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const [filterType, setFilterType] = useState<'preset' | 'custom'>('preset');
+  const [range, setRange] = useState<'today' | '7days' | 'month'>('today');
+  const [customStartDate, setCustomStartDate] = useState<string>('');
+  const [customEndDate, setCustomEndDate] = useState<string>('');
 
   const [showCustomPicker, setShowCustomPicker] = useState(false);
-  const [customTab, setCustomTab] = useState<'date' | 'month'>('date');
+  const [draftStartDate, setDraftStartDate] = useState<string>(getTodayIsoDate);
+  const [draftEndDate, setDraftEndDate] = useState<string>(getTodayIsoDate);
+  const [customError, setCustomError] = useState<string>('');
   const customPickerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -132,35 +149,75 @@ export default function AnalyticsPage() {
     return dateStr;
   };
 
-  const formatDisplayMonth = (monthStr: string) => {
-    if (!monthStr) return '';
-    try {
-      const parts = monthStr.split('-');
-      if (parts.length === 2) {
-        const d = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, 1);
-        return d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+  const formatCustomRangeButtonLabel = () => {
+    if (filterType !== 'custom' || !customStartDate || !customEndDate) return 'Custom';
+    if (customStartDate === customEndDate) {
+      return formatDisplayDate(customStartDate);
+    }
+    return `${formatDisplayDate(customStartDate)} – ${formatDisplayDate(customEndDate)}`;
+  };
+
+  const openCustomPicker = () => {
+    setShowCustomPicker(prev => {
+      const next = !prev;
+      if (next) {
+        const today = getTodayIsoDate();
+        setDraftStartDate(customStartDate || today);
+        setDraftEndDate(customEndDate || today);
+        setCustomError('');
       }
-    } catch {}
-    return monthStr;
+      return next;
+    });
+  };
+
+  const applyCustomRange = () => {
+    if (!draftStartDate || !draftEndDate) {
+      setCustomError('Please select both start and end dates.');
+      return;
+    }
+    if (draftStartDate > draftEndDate) {
+      setCustomError('Start date must be before or equal to end date.');
+      return;
+    }
+    setCustomError('');
+    setCustomStartDate(draftStartDate);
+    setCustomEndDate(draftEndDate);
+    setFilterType('custom');
+    setShowCustomPicker(false);
+  };
+
+  const clearCustomFilter = () => {
+    setFilterType('preset');
+    setRange('today');
+    setCustomStartDate('');
+    setCustomEndDate('');
+    setCustomError('');
+    setShowCustomPicker(false);
   };
 
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const isAdmin = Boolean(user && ['owner', 'admin'].includes((user.role || '').toLowerCase()));
+
   useEffect(() => {
     if (!authLoading && !user) {
       router.push('/login');
+    } else if (!authLoading && user && !isAdmin) {
+      router.replace('/dashboard');
     }
-  }, [user, authLoading, router]);
+  }, [user, authLoading, isAdmin, router]);
 
   const loadAnalytics = async () => {
     try {
       setLoading(true);
       let endpoint = '/dashboard/analytics';
-      if (filterType === 'date' && selectedDate) {
-        endpoint += `?date=${encodeURIComponent(selectedDate)}`;
-      } else if (filterType === 'month' && selectedMonth) {
-        endpoint += `?month=${encodeURIComponent(selectedMonth)}`;
+      if (filterType === 'custom' && customStartDate && customEndDate) {
+        const params = new URLSearchParams({
+          startDate: customStartDate,
+          endDate: customEndDate
+        });
+        endpoint += `?${params.toString()}`;
       } else {
         endpoint += `?range=${range}`;
       }
@@ -175,8 +232,10 @@ export default function AnalyticsPage() {
   };
 
   useEffect(() => {
-    loadAnalytics();
-  }, [filterType, range, selectedDate, selectedMonth]);
+    if (!authLoading && isAdmin) {
+      loadAnalytics();
+    }
+  }, [authLoading, isAdmin, filterType, range, customStartDate, customEndDate]);
 
   const categoryTotal = data?.categoryRevenue ? (
     (data.categoryRevenue.billiards || 0) +
@@ -195,6 +254,7 @@ export default function AnalyticsPage() {
     if (!hours || hours <= 0) return '0 hrs';
     const h = Math.floor(hours);
     const m = Math.round((hours - h) * 60);
+    if (h === 0 && m === 0) return '1m';
     if (h === 0) return `${m}m`;
     if (m === 0) return `${h}h`;
     return `${h}h ${m}m`;
@@ -214,12 +274,14 @@ export default function AnalyticsPage() {
   };
 
   const currentLabel = data?.periodLabel || (
-    filterType === 'date' && selectedDate
-      ? `Date: ${selectedDate}`
-      : filterType === 'month' && selectedMonth
-      ? `Month: ${selectedMonth}`
+    filterType === 'custom' && customStartDate && customEndDate
+      ? `${customStartDate} – ${customEndDate}`
       : rangeLabels[range] || 'Selected Period'
   );
+
+  if (authLoading || !user || !isAdmin) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
@@ -259,8 +321,8 @@ export default function AnalyticsPage() {
                   onClick={() => {
                     setFilterType('preset');
                     setRange(tab.id as any);
-                    setSelectedDate('');
-                    setSelectedMonth('');
+                    setCustomStartDate('');
+                    setCustomEndDate('');
                     setShowCustomPicker(false);
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
@@ -273,9 +335,9 @@ export default function AnalyticsPage() {
                 </button>
               ))}
 
-              {/* Custom Date / Month Selector Button */}
+              {/* Custom Date Range Selector Button */}
               <button
-                onClick={() => setShowCustomPicker(prev => !prev)}
+                onClick={openCustomPicker}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   filterType !== 'preset'
                     ? 'bg-blue-600 text-white shadow-xs font-bold'
@@ -283,28 +345,18 @@ export default function AnalyticsPage() {
                     ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60 font-bold'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
-                title="Select a specific date or month"
+                title="Select a custom start & end date range"
               >
                 <Calendar className={`w-3.5 h-3.5 ${filterType !== 'preset' ? 'text-white' : 'text-slate-500'}`} />
-                <span>
-                  {filterType === 'date' && selectedDate
-                    ? formatDisplayDate(selectedDate)
-                    : filterType === 'month' && selectedMonth
-                    ? formatDisplayMonth(selectedMonth)
-                    : 'Custom'}
-                </span>
+                <span>{formatCustomRangeButtonLabel()}</span>
                 {filterType !== 'preset' ? (
                   <span
                     onClick={(e) => {
                       e.stopPropagation();
-                      setFilterType('preset');
-                      setRange('month');
-                      setSelectedDate('');
-                      setSelectedMonth('');
-                      setShowCustomPicker(false);
+                      clearCustomFilter();
                     }}
                     className="ml-0.5 p-0.5 rounded-full hover:bg-blue-700 transition-colors"
-                    title="Clear filter"
+                    title="Clear custom range"
                   >
                     <X className="w-3 h-3 text-white" />
                   </span>
@@ -314,11 +366,11 @@ export default function AnalyticsPage() {
               </button>
             </div>
 
-            {/* Floating Custom Picker Dropdown Popover */}
+            {/* Floating Custom Range Picker Dropdown Popover */}
             {showCustomPicker && (
               <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 animate-in fade-in zoom-in-95 duration-150">
                 <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
-                  <span className="text-xs font-bold text-slate-800">Filter by Specific Date / Month</span>
+                  <span className="text-xs font-bold text-slate-800">Custom Date Range</span>
                   <button
                     onClick={() => setShowCustomPicker(false)}
                     className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
@@ -327,93 +379,66 @@ export default function AnalyticsPage() {
                   </button>
                 </div>
 
-                {/* Sub-tabs: Specific Day vs Entire Month */}
-                <div className="flex bg-slate-100 p-1 rounded-xl my-3">
-                  <button
-                    type="button"
-                    onClick={() => setCustomTab('date')}
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                      customTab === 'date'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    Specific Day
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCustomTab('month')}
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                      customTab === 'month'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    Entire Month
-                  </button>
-                </div>
-
-                {/* Date or Month Picker */}
-                {customTab === 'date' ? (
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                      Choose Date
+                <div className="space-y-3 mt-3">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                      Start Date
                     </label>
                     <input
                       type="date"
-                      value={selectedDate}
+                      value={draftStartDate}
                       onChange={(e) => {
-                        if (e.target.value) {
-                          setSelectedDate(e.target.value);
-                          setSelectedMonth('');
-                          setFilterType('date');
-                          setShowCustomPicker(false);
-                        }
+                        setDraftStartDate(e.target.value);
+                        setCustomError('');
                       }}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     />
-                    <p className="text-[10px] text-slate-400">View sales breakdown and table play hours for that day.</p>
                   </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                      Choose Month
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                      End Date
                     </label>
                     <input
-                      type="month"
-                      value={selectedMonth}
+                      type="date"
+                      value={draftEndDate}
                       onChange={(e) => {
-                        if (e.target.value) {
-                          setSelectedMonth(e.target.value);
-                          setSelectedDate('');
-                          setFilterType('month');
-                          setShowCustomPicker(false);
-                        }
+                        setDraftEndDate(e.target.value);
+                        setCustomError('');
                       }}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     />
-                    <p className="text-[10px] text-slate-400">View aggregate monthly collections and total playing time.</p>
                   </div>
-                )}
 
-                {/* Reset Option if Custom filter is active */}
-                {filterType !== 'preset' && (
-                  <div className="pt-3 mt-3 border-t border-slate-100 flex justify-end">
+                  {customError && (
+                    <p className="text-[11px] font-semibold text-rose-600">{customError}</p>
+                  )}
+
+                  <p className="text-[10px] text-slate-400">
+                    View sales breakdown and table play hours across the selected date range.
+                  </p>
+                </div>
+
+                <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                  {filterType !== 'preset' ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setFilterType('preset');
-                        setRange('month');
-                        setSelectedDate('');
-                        setSelectedMonth('');
-                        setShowCustomPicker(false);
-                      }}
-                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700"
+                      onClick={clearCustomFilter}
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
                     >
-                      Clear &amp; Reset to This Month
+                      Reset to Today
                     </button>
-                  </div>
-                )}
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={applyCustomRange}
+                    className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    Apply Range
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -491,7 +516,7 @@ export default function AnalyticsPage() {
                     {data.customerStats.activeInPeriod} Active
                   </span>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    {data.customerStats.newInPeriod} New Customers in period
+                    {data.customerStats.newInPeriod} {data.customerStats.newInPeriod === 1 ? 'New Customer' : 'New Customers'} in period
                   </p>
                 </div>
               </div>
@@ -612,6 +637,87 @@ export default function AnalyticsPage() {
                 </div>
 
               </div>
+            </div>
+
+            {/* ========================================================================= */}
+            {/* TOP 3 MOST VALUABLE CUSTOMERS (DYNAMICALLY RESPONDS TO SELECTED TIMEFRAME) */}
+            {/* ========================================================================= */}
+            <div className="glass-card p-5 border border-slate-200 bg-white shadow-2xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+                    <Trophy className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 font-display flex items-center gap-2">
+                      Most Valuable Customers
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-mono">
+                        {currentLabel}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-500">Top 3 highest-spending customers for {currentLabel.toLowerCase()}</p>
+                  </div>
+                </div>
+                <span className="text-xs text-slate-500 font-mono self-start sm:self-auto">
+                  Ranked by total billed spend
+                </span>
+              </div>
+
+              {data.topCustomers && data.topCustomers.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {data.topCustomers.map((cust, idx) => {
+                    const rankBadgeStyles = [
+                      'bg-amber-100 text-amber-800 border-amber-200',
+                      'bg-slate-200 text-slate-700 border-slate-300',
+                      'bg-orange-100 text-orange-800 border-orange-200'
+                    ];
+                    const badgeClass = rankBadgeStyles[idx] || rankBadgeStyles[2];
+                    const canNavigate = Boolean(cust.phone || cust.customerId);
+                    const profileUrl = cust.phone
+                      ? `/customers?phone=${encodeURIComponent(cust.phone)}`
+                      : `/customers?id=${cust.customerId}`;
+
+                    return (
+                      <div
+                        key={`${cust.customerId ?? cust.name}-${idx}`}
+                        onClick={() => canNavigate && router.push(profileUrl)}
+                        className={`p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-3 ${
+                          canNavigate ? 'hover:bg-amber-50/40 hover:border-amber-200 transition-colors cursor-pointer group' : ''
+                        }`}
+                        title={canNavigate ? `View ${cust.name} profile` : undefined}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className={`w-7 h-7 rounded-lg border text-xs font-black flex items-center justify-center shrink-0 font-mono ${badgeClass}`}>
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate group-hover:text-amber-700 transition-colors">
+                              {cust.name}
+                            </p>
+                            <p className="text-[10px] text-slate-500 font-medium truncate">
+                              {cust.visitsCount} {cust.visitsCount === 1 ? 'visit' : 'visits'}
+                              {cust.phone ? ` • ${cust.phone}` : ''}
+                            </p>
+                            <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                              Tables ₹{cust.tablesSpent.toLocaleString('en-IN')} • Cafe ₹{cust.cafeSpent.toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-sm font-black text-slate-900 font-display">
+                            ₹{cust.totalSpent.toLocaleString('en-IN')}
+                          </span>
+                          <p className="text-[10px] text-slate-400 font-medium">spent</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs text-slate-400">
+                  No customer spending recorded for {currentLabel.toLowerCase()}
+                </div>
+              )}
             </div>
 
             {/* Category Revenue Breakdown & Payment Methods Split */}
@@ -881,9 +987,9 @@ export default function AnalyticsPage() {
                           key={idx} 
                           onClick={() => {
                             if (d.isoDate) {
-                              setSelectedDate(d.isoDate);
-                              setSelectedMonth('');
-                              setFilterType('date');
+                              setCustomStartDate(d.isoDate);
+                              setCustomEndDate(d.isoDate);
+                              setFilterType('custom');
                               window.scrollTo({ top: 0, behavior: 'smooth' });
                             }
                           }}
@@ -925,9 +1031,9 @@ export default function AnalyticsPage() {
             <AnalyticsLineCharts
               data={data}
               onSelectDate={(isoDate) => {
-                setSelectedDate(isoDate);
-                setSelectedMonth('');
-                setFilterType('date');
+                setCustomStartDate(isoDate);
+                setCustomEndDate(isoDate);
+                setFilterType('custom');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />

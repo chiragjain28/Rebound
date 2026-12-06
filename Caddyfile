@@ -1,0 +1,23 @@
+reboundclubs.tech {
+    redir https://www.reboundclubs.tech{uri} permanent
+}
+
+www.reboundclubs.tech {
+    encode gzip
+
+    handle /api* {
+        reverse_proxy backend:3001
+    }
+
+    handle /ws* {
+        reverse_proxy backend:3001
+    }
+
+    handle /health {
+        reverse_proxy backend:3001
+    }
+
+    handle {
+        reverse_proxy frontend:3000
+    }
+}

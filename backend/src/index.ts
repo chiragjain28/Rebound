@@ -50,11 +50,20 @@ export const prisma = prismaClient.$extends({
   },
 });
 
-// CORS — allow frontend origin from env var (set on Render)
+// CORS — allow frontend origins from env var (comma-separated) + production domain
+const envOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
-  'https://rebound-taupe-theta.vercel.app',  // production frontend
-  process.env.FRONTEND_URL,                   // from Render env var
-].filter(Boolean) as string[];
+  'https://www.reboundclubs.tech',
+  'https://reboundclubs.tech',
+  'https://www.reboundclubs.in',
+  'https://reboundclubs.in',
+  'https://rebound-taupe-theta.vercel.app',
+  ...envOrigins,
+];
 
 app.use(cors({
   origin: (origin, callback) => {

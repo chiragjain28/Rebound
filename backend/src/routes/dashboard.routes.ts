@@ -1,9 +1,23 @@
 import { Router } from 'express';
 import { prisma } from '../index';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { getPlayHourlyRate } from '../utils/pricing';
 
 const router = Router();
+
+function formatPlayStationName(tp: {
+  gameType: string;
+  table?: { name?: string | null; gameType?: string; number?: number } | null;
+}): string {
+  if (tp.table?.name) return tp.table.name;
+  if (tp.table) {
+    const label = tp.table.gameType === 'MidSnooker' ? 'Mid Snooker' : tp.table.gameType;
+    return `${label} Table ${tp.table.number}`;
+  }
+  if (tp.gameType === 'PS4') return 'PS4 Station';
+  if (tp.gameType === 'MidSnooker') return 'Mid Snooker';
+  return tp.gameType;
+}
 
 router.get('/', authenticateToken, async (req, res) => {
   try {
@@ -17,7 +31,7 @@ router.get('/', authenticateToken, async (req, res) => {
     const dayEnd = new Date(targetDate);
     dayEnd.setHours(23, 59, 59, 999);
 
-    const [tables, activePlays, bookings, unpaidCredits] = await Promise.all([
+    const [tables, activePlays, bookings, unpaidCredits, activeVisitsRaw] = await Promise.all([
       prisma.table.findMany({
         orderBy: [
           { gameType: 'asc' },
@@ -45,6 +59,18 @@ router.get('/', authenticateToken, async (req, res) => {
       }),
       prisma.creditRecord.findMany({
         where: { status: 'unpaid' }
+      }),
+      prisma.visit.findMany({
+        where: { status: 'active' },
+        include: {
+          customer: true,
+          orders: { select: { id: true, quantity: true, price: true, createdAt: true } },
+          tablePlays: {
+            include: { table: { select: { id: true, number: true, name: true, gameType: true, ratePerHour: true } } },
+            orderBy: { startTime: 'asc' }
+          },
+          payments: { select: { id: true, amount: true, type: true, createdAt: true } }
+        }
       })
     ]);
 
@@ -75,7 +101,7 @@ router.get('/', authenticateToken, async (req, res) => {
         tableId: tp.tableId,
         gameType: tp.gameType,
         playerCount: tp.playerCount || 1,
-        stationName: tp.table?.name || (tp.table ? `${tp.table.gameType === 'MidSnooker' ? 'Mid Snooker' : tp.table.gameType} Table ${tp.table.number}` : (tp.gameType === 'PS4' ? 'PS4 Station' : tp.gameType === 'MidSnooker' ? 'Mid Snooker' : tp.gameType)),
+        stationName: formatPlayStationName(tp),
         tableNumber: tp.table?.number,
         startTime: tp.startTime,
         durationStr,
@@ -91,10 +117,82 @@ router.get('/', authenticateToken, async (req, res) => {
       };
     });
 
+    const nowMs = Date.now();
+    const formattedActiveVisits = activeVisitsRaw
+      .map(v => {
+        const itemsTotal = v.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
+        const liveTablesTotal = v.tablePlays.reduce((sum, tp) => {
+          if (tp.endTime) return sum + (tp.cost || 0);
+          const durationMinutes = Math.max(0, (nowMs - new Date(tp.startTime).getTime()) / 60000);
+          if (durationMinutes < 1) return sum;
+          return sum + Math.round((durationMinutes / 60) * getPlayHourlyRate(tp));
+        }, 0);
+
+        const totalBill = Math.round((itemsTotal + liveTablesTotal + (v.customAmount || 0)) * 100) / 100;
+        const paidAmount = v.payments
+          .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+          .reduce((sum, p) => sum + (p.amount || 0), 0);
+        const balanceDue = Math.max(0, Math.round((totalBill - paidAmount) * 100) / 100);
+        const advanceBalance = v.customer?.advanceBalance || 0;
+
+        const previousCreditDue = unpaidCredits
+          .filter(cr => {
+            if (cr.customerId !== v.customerId || cr.visitId === v.id) return false;
+            if (!cr.createdAt || !v.startTime) return true;
+            return new Date(cr.createdAt).getTime() <= new Date(v.startTime).getTime();
+          })
+          .reduce((sum, cr) => sum + Math.max(0, cr.amount - (cr.settledAmount || 0)), 0);
+
+        const effectiveVisitDue = Math.max(0, Math.round((balanceDue - advanceBalance) * 100) / 100);
+        const netTotal = Math.round((effectiveVisitDue + previousCreditDue) * 100) / 100;
+
+        const timestamps = [
+          new Date(v.startTime).getTime(),
+          new Date(v.updatedAt).getTime(),
+          ...v.orders.map(o => new Date(o.createdAt).getTime()),
+          ...v.tablePlays.map(tp => new Date(tp.endTime || tp.startTime).getTime()),
+          ...v.payments.map(p => new Date(p.createdAt).getTime())
+        ];
+        const lastActivityMs = Math.max(...timestamps);
+
+        const activeTables = v.tablePlays
+          .filter(tp => !tp.endTime)
+          .map(tp => ({
+            id: tp.id,
+            stationName: formatPlayStationName(tp),
+            startTime: tp.startTime,
+          }));
+        const ordersCount = v.orders.reduce((sum, o) => sum + o.quantity, 0);
+
+        return {
+          id: v.id,
+          customerId: v.customerId,
+          customerName: v.customer?.name || 'Walk-in',
+          customerPhone: v.customer?.phone || '',
+          advanceBalance,
+          previousCreditDue: Math.round(previousCreditDue * 100) / 100,
+          netTotal,
+          startTime: v.startTime,
+          lastActivityAt: new Date(lastActivityMs).toISOString(),
+          lastActivityMs,
+          totalBill,
+          paidAmount: Math.round(paidAmount * 100) / 100,
+          balanceDue,
+          activeTables,
+          activeTablesCount: activeTables.length,
+          tablesCount: v.tablePlays.length,
+          ordersCount
+        };
+      })
+      .sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+
     res.json({
       tables,
       activePlays: formattedActivePlays,
       activePlaysCount: formattedActivePlays.length,
+      activeVisitsCount: formattedActiveVisits.length,
+      activeVisits: formattedActiveVisits.slice(0, 5),
+      allActiveVisits: formattedActiveVisits,
       bookings
     });
   } catch (error: any) {
@@ -115,7 +213,7 @@ router.get('/tables', authenticateToken, async (req, res) => {
 });
 
 // GET /api/dashboard/analytics - Comprehensive sales, revenue & customer retention breakdown
-router.get('/analytics', authenticateToken, async (req, res) => {
+router.get('/analytics', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const range = (req.query.range as string) || '30days';
     const now = new Date();
@@ -140,7 +238,49 @@ router.get('/analytics', authenticateToken, async (req, res) => {
     let daysInRange = 30;
     let periodLabel = 'Last 30 Days';
 
-    if (req.query.date) {
+    if (req.query.startDate && req.query.endDate) {
+      const parseDateTimeBound = (dateStr: string, timeStr: string | undefined, fallbackTime: [number, number], secMs: [number, number]): Date | null => {
+        const dParts = dateStr.trim().split('-').map(Number);
+        if (dParts.length !== 3 || dParts.some(Number.isNaN)) return null;
+        let [hh, mm] = fallbackTime;
+        if (timeStr && timeStr.trim()) {
+          const tParts = timeStr.trim().split(':').map(Number);
+          if (tParts.length < 2 || tParts.some(Number.isNaN)) return null;
+          [hh, mm] = [tParts[0], tParts[1]];
+        }
+        return new Date(dParts[0], dParts[1] - 1, dParts[2], hh, mm, secMs[0], secMs[1]);
+      };
+
+      const startTimeStr = typeof req.query.startTime === 'string' ? req.query.startTime : undefined;
+      const endTimeStr = typeof req.query.endTime === 'string' ? req.query.endTime : undefined;
+      const parsedStart = parseDateTimeBound(String(req.query.startDate), startTimeStr, [0, 0], [0, 0]);
+      const parsedEnd = parseDateTimeBound(String(req.query.endDate), endTimeStr, [23, 59], [59, 999]);
+
+      if (!parsedStart || !parsedEnd || parsedStart > parsedEnd) {
+        return res.status(400).json({ error: 'Invalid custom range: start date/time must be before end date/time.' });
+      }
+
+      startDate = parsedStart;
+      endDate = parsedEnd;
+      daysInRange = Math.max(1, Math.ceil((endDate.getTime() - startDate.getTime() + 1) / (1000 * 60 * 60 * 24)));
+
+      const hasCustomTimes = Boolean(
+        (startTimeStr && startTimeStr !== '00:00') ||
+        (endTimeStr && endTimeStr !== '23:59')
+      );
+      const sameCalendarDay = String(req.query.startDate) === String(req.query.endDate);
+      if (hasCustomTimes) {
+        const fmtDt = (d: Date) =>
+          `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+        periodLabel = `${fmtDt(startDate)} – ${fmtDt(endDate)}`;
+      } else if (sameCalendarDay) {
+        periodLabel = startDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+      } else {
+        const sLbl = startDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+        const eLbl = endDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+        periodLabel = `${sLbl} – ${eLbl}`;
+      }
+    } else if (req.query.date) {
       // Specific date format: YYYY-MM-DD
       const dateStr = req.query.date as string;
       const parts = dateStr.split('-').map(Number);
@@ -348,6 +488,50 @@ router.get('/analytics', authenticateToken, async (req, res) => {
 
     const dailyMap = new Map<string, DayRecord>();
 
+    interface CustomerSpendRecord {
+      customerId: number | null;
+      name: string;
+      phone: string;
+      totalSpent: number;
+      tablesSpent: number;
+      cafeSpent: number;
+      visitsCount: number;
+    }
+    const customerSpendMap = new Map<string, CustomerSpendRecord>();
+
+    function recordCustomerSpend(
+      customerId: number | null | undefined,
+      name: string | null | undefined,
+      phone: string | null | undefined,
+      tablesAmount: number,
+      cafeAmount: number,
+      totalAmount: number
+    ) {
+      const cleanPhone = (phone || '').trim();
+      const cleanName = (name || '').trim() || 'Guest';
+      const key = customerId != null
+        ? `id:${customerId}`
+        : cleanPhone
+        ? `phone:${cleanPhone}`
+        : `name:${cleanName.toLowerCase()}`;
+      const existing = customerSpendMap.get(key) || {
+        customerId: customerId ?? null,
+        name: cleanName,
+        phone: cleanPhone,
+        totalSpent: 0,
+        tablesSpent: 0,
+        cafeSpent: 0,
+        visitsCount: 0
+      };
+      existing.totalSpent += totalAmount;
+      existing.tablesSpent += tablesAmount;
+      existing.cafeSpent += cafeAmount;
+      existing.visitsCount += 1;
+      if (!existing.phone && cleanPhone) existing.phone = cleanPhone;
+      if ((!existing.name || existing.name === 'Guest') && cleanName !== 'Guest') existing.name = cleanName;
+      customerSpendMap.set(key, existing);
+    }
+
     function getOrCreateDay(dStr: string, rawDate: Date): DayRecord {
       if (!dailyMap.has(dStr)) {
         dailyMap.set(dStr, {
@@ -386,10 +570,19 @@ router.get('/analytics', authenticateToken, async (req, res) => {
         year: 'numeric'
       });
       const day = getOrCreateDay(dStr, rawDate);
+      const visitBill = v.visitTotal || ((v.tablesTotal || 0) + (v.itemsTotal || 0) + (v.customAmount || 0));
       day.tickets += 1;
       day.tableRev += (v.tablesTotal || 0);
       day.menuRev += (v.itemsTotal || 0);
-      day.total += (v.visitTotal || ((v.tablesTotal || 0) + (v.itemsTotal || 0) + (v.customAmount || 0)));
+      day.total += visitBill;
+      recordCustomerSpend(
+        v.customerId,
+        v.customer?.name,
+        v.customer?.phone,
+        v.tablesTotal || 0,
+        (v.itemsTotal || 0) + (v.customAmount || 0),
+        visitBill
+      );
 
       for (const tp of v.tablePlays) {
         const hours = getPlayDurationHours(tp.startTime, tp.endTime);
@@ -432,6 +625,11 @@ router.get('/analytics', authenticateToken, async (req, res) => {
         itemSalesMap.set(itemName, existing);
       }
 
+      if (v.customAmount && v.customAmount !== 0) {
+        otherMenuRevenue += v.customAmount;
+        day.otherMenuRev += v.customAmount;
+      }
+
       // Credit extended in modern visit
       if (v.creditRecords && v.creditRecords.length > 0) {
         for (const cr of v.creditRecords) {
@@ -459,10 +657,19 @@ router.get('/analytics', authenticateToken, async (req, res) => {
         year: 'numeric'
       });
       const day = getOrCreateDay(dStr, rawDate);
+      const legacyBill = ls.totalBill || ((ls.tablesTotal || 0) + (ls.itemsTotal || 0) + (ls.customAmount || 0));
       day.tickets += 1;
       day.tableRev += (ls.tablesTotal || 0);
       day.menuRev += (ls.itemsTotal || 0);
-      day.total += (ls.totalBill || ((ls.tablesTotal || 0) + (ls.itemsTotal || 0) + (ls.customAmount || 0)));
+      day.total += legacyBill;
+      recordCustomerSpend(
+        ls.customerId,
+        ls.customerName,
+        ls.customerPhone,
+        ls.tablesTotal || 0,
+        (ls.itemsTotal || 0) + (ls.customAmount || 0),
+        legacyBill
+      );
 
       const plays = Array.isArray(ls.tablePlays) ? (ls.tablePlays as any[]) : [];
       for (const tp of plays) {
@@ -507,6 +714,11 @@ router.get('/analytics', authenticateToken, async (req, res) => {
         itemSalesMap.set(itemName, existing);
       }
 
+      if (ls.customAmount && ls.customAmount !== 0) {
+        otherMenuRevenue += ls.customAmount;
+        day.otherMenuRev += ls.customAmount;
+      }
+
       // Credit extended in legacy session
       if (ls.balanceDue && ls.balanceDue > 0) {
         day.creditRev += ls.balanceDue;
@@ -549,9 +761,11 @@ router.get('/analytics', authenticateToken, async (req, res) => {
     const [totalRegistered, newInPeriod] = await Promise.all([
       prisma.customer.count(),
       prisma.customer.count({
-        where: { createdAt: { gte: startDate } }
+        where: { createdAt: { gte: startDate, lte: endDate } }
       })
     ]);
+
+    const roundHours = (h: number) => (h > 0 && h < 0.05 ? Number(h.toFixed(2)) : Number(h.toFixed(1)));
 
     const dailyTrend = Array.from(dailyMap.values())
       .filter(d => d.tickets > 0 || d.total > 0 || d.creditRev > 0)
@@ -568,7 +782,7 @@ router.get('/analytics', authenticateToken, async (req, res) => {
         cafeRev: Math.round(d.cafeRev + d.drinksRev),
         creditRev: Math.round(d.creditRev),
         total: Math.round(d.total),
-        tableHours: Number(d.tableHours.toFixed(1))
+        tableHours: roundHours(d.tableHours)
       }));
 
     // For visualization: chronological ascending (oldest to newest)
@@ -590,7 +804,7 @@ router.get('/analytics', authenticateToken, async (req, res) => {
           drinksSales: Math.round(d.drinksRev),
           cigarettesSales: Math.round(d.cigarettesRev),
           creditSales: Math.round(d.creditRev),
-          tableHours: Number(d.tableHours.toFixed(1))
+          tableHours: roundHours(d.tableHours)
         };
       });
 
@@ -610,6 +824,20 @@ router.get('/analytics', authenticateToken, async (req, res) => {
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 8);
 
+    const topCustomers = Array.from(customerSpendMap.values())
+      .filter(c => c.totalSpent > 0)
+      .sort((a, b) => (b.totalSpent - a.totalSpent) || (b.visitsCount - a.visitsCount))
+      .slice(0, 3)
+      .map(c => ({
+        customerId: c.customerId,
+        name: c.name,
+        phone: c.phone,
+        totalSpent: Math.round(c.totalSpent),
+        tablesSpent: Math.round(c.tablesSpent),
+        cafeSpent: Math.round(c.cafeSpent),
+        visitsCount: c.visitsCount
+      }));
+
     const categoryRevenue = {
       billiards: tableRevenue,
       cafe: cafeRevenue,
@@ -619,6 +847,21 @@ router.get('/analytics', authenticateToken, async (req, res) => {
     };
 
     const totalVisitsCount = completedVisits.length + legacySessions.length;
+
+    const tableHoursStatsPayload = {
+      todayHours: roundHours(todayHours),
+      weekHours: roundHours(weekHours),
+      monthHours: roundHours(monthHours),
+      periodHours: roundHours(periodHours),
+      periodGamesCount: periodPlays.length,
+      dailyAverageHours: roundHours(dailyAverageHours),
+      byGameType: {
+        pool: roundHours(byGameType.pool),
+        midSnooker: roundHours(byGameType.midSnooker),
+        ps4: roundHours(byGameType.ps4),
+        other: roundHours(byGameType.other)
+      }
+    };
 
     res.json({
       range,
@@ -650,22 +893,10 @@ router.get('/analytics', authenticateToken, async (req, res) => {
         newInPeriod,
         activeInPeriod: customerPhoneSet.size
       },
-      tableHoursStats: {
-        todayHours: Number(todayHours.toFixed(1)),
-        weekHours: Number(weekHours.toFixed(1)),
-        monthHours: Number(monthHours.toFixed(1)),
-        periodHours: Number(periodHours.toFixed(1)),
-        periodGamesCount: periodPlays.length,
-        dailyAverageHours: Number(dailyAverageHours.toFixed(1)),
-        byGameType: {
-          pool: Number(byGameType.pool.toFixed(1)),
-          midSnooker: Number(byGameType.midSnooker.toFixed(1)),
-          ps4: Number(byGameType.ps4.toFixed(1)),
-          other: Number(byGameType.other.toFixed(1))
-        }
-      },
+      tableHoursStats: tableHoursStatsPayload,
       topItems,
       topSellingItems: topItems,
+      topCustomers,
       dailyTrend,
       chartData,
       chartSummary

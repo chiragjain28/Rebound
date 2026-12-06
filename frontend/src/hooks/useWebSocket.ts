@@ -12,10 +12,18 @@ export const useWebSocket = (onMessage: (data: any) => void) => {
   }, [onMessage]);
 
   useEffect(() => {
+    let isCleanedUp = false;
     const ws = new WebSocket(WS_URL);
     wsRef.current = ws;
 
+    ws.onopen = () => {
+      if (isCleanedUp) {
+        ws.close();
+      }
+    };
+
     ws.onmessage = (event) => {
+      if (isCleanedUp) return;
       try {
         const data = JSON.parse(event.data);
         onMessageRef.current(data);
@@ -24,12 +32,21 @@ export const useWebSocket = (onMessage: (data: any) => void) => {
       }
     };
 
+    ws.onerror = () => {
+      // Suppress transient connection warnings during unmount/re-mount
+    };
+
     ws.onclose = () => {
-      console.log('WebSocket connection closed');
+      if (!isCleanedUp) {
+        console.log('WebSocket connection closed');
+      }
     };
 
     return () => {
-      ws.close();
+      isCleanedUp = true;
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
     };
   }, []); // Empty dependency array: connect once on mount
 

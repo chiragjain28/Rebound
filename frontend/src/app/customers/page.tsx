@@ -12,6 +12,7 @@ import { CustomerSettleBalanceModal } from '../../components/CustomerSettleBalan
 import { TransferTableModal } from '../../components/TransferTableModal';
 import { SplitTableModal } from '../../components/SplitTableModal';
 import { RegisterWalkinModal } from '../../components/RegisterWalkinModal';
+import { EditCustomerModal, EditableCustomerTarget } from '../../components/EditCustomerModal';
 import { 
   Users, 
   Search, 
@@ -49,7 +50,8 @@ import {
   Wallet,
   Coins,
   Banknote,
-  QrCode
+  QrCode,
+  Pencil
 } from 'lucide-react';
 
 interface CustomerSummary {
@@ -76,6 +78,7 @@ interface VisitDetail {
   gameCost: number;
   menuCost: number;
   customAmount: number;
+  customAmountNote?: string | null;
   paymentStatus: string;
   tablePlays: {
     id: string | number;
@@ -213,6 +216,29 @@ interface LegacySessionItem {
   }[];
 }
 
+interface PassbookEntry {
+  id: string;
+  entryType: 'old_outstandings' | 'visit_bill' | 'payment' | 'wallet_deposit' | 'wallet_deduction' | 'refund' | 'manual_credit' | 'write_off';
+  timestamp: string;
+  dateStr: string;
+  formattedDate: string;
+  timeStr: string;
+  title: string;
+  subtitle: string;
+  method: string | null;
+  billAmount: number;
+  paidAmount: number;
+  walletDelta: number;
+  runningDue: number;
+  runningWallet: number;
+  visitId: string | null;
+  visitNumber: number | null;
+  isUnpaid: boolean;
+  unpaidAmount: number;
+  statusLabel: string | null;
+  details?: any;
+}
+
 interface Customer360Data {
   customer: {
     id: string | number;
@@ -227,6 +253,10 @@ interface Customer360Data {
     lifetimePaid: number;
     currentUdharDue: number;
     currentCreditDue?: number;
+    unpaidLegacyDue?: number;
+    unpaidTodayVisitsDue?: number;
+    unpaidEarlierVisitsDue?: number;
+    activeVisitsDue?: number;
     advanceBalance?: number;
     previousUdharDue?: number;
     previousCreditDue?: number;
@@ -235,6 +265,7 @@ interface Customer360Data {
     debtSettlementHistory?: DebtSettlementItem[];
     totalCreditSettledLifetime?: number;
   };
+  passbook?: PassbookEntry[];
   timeline: DayTimeline[];
   legacySessions?: LegacySessionItem[];
 }
@@ -276,12 +307,16 @@ function CustomerPageContent() {
 
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
 
   const [customerData, setCustomerData] = useState<Customer360Data | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'today' | 'history' | 'legacy'>('today');
+  const [passbookFilter, setPassbookFilter] = useState<'all' | 'payments' | 'unpaid'>('all');
+  const [expandedPassbookIds, setExpandedPassbookIds] = useState<Set<string>>(new Set());
   const [legacySearchTerm, setLegacySearchTerm] = useState('');
   const [expandedLegacyIds, setExpandedLegacyIds] = useState<Set<string>>(new Set());
 
@@ -300,12 +335,15 @@ function CustomerPageContent() {
   const [udharModalTab, setUdharModalTab] = useState<'balances' | 'history'>('balances');
   const [showRegisterWalkinModal, setShowRegisterWalkinModal] = useState(false);
   const [registerWalkinTarget, setRegisterWalkinTarget] = useState<any | null>(null);
+  const [editCustomerTarget, setEditCustomerTarget] = useState<EditableCustomerTarget | null>(null);
   const [paymentCloseModal, setPaymentCloseModal] = useState<{
     open: boolean;
     mode: 'all' | 'visit' | 'full' | 'partial';
     visitId: string;
     visitTotal: number;
     previousCreditDue?: number;
+    isClosedVisit?: boolean;
+    isUnsettledWalkin?: boolean;
   } | null>(null);
 
   // Available floor tables for "+ Assign Table" modal
@@ -334,6 +372,14 @@ function CustomerPageContent() {
   const [advanceSubmitting, setAdvanceSubmitting] = useState(false);
   const [applyingAdvanceBalance, setApplyingAdvanceBalance] = useState(false);
   const [closingWithSurplus, setClosingWithSurplus] = useState(false);
+
+  // Custom Amount (extra visit charge + optional note) states
+  const [showCustomAmountModal, setShowCustomAmountModal] = useState(false);
+  const [customAmountInput, setCustomAmountInput] = useState('');
+  const [customNoteInput, setCustomNoteInput] = useState('');
+  const [customAmountSubmitting, setCustomAmountSubmitting] = useState(false);
+  const [clearingCustomAmount, setClearingCustomAmount] = useState(false);
+  const [customAmountError, setCustomAmountError] = useState('');
 
   // Table play Transfer & Split modal targets
   const [transferTargetPlay, setTransferTargetPlay] = useState<any | null>(null);
@@ -400,11 +446,13 @@ function CustomerPageContent() {
   const loadCustomers = async (q = '') => {
     try {
       setLoadingList(true);
+      setListError(null);
       const url = q ? `/customers/search?q=${encodeURIComponent(q)}` : '/customers';
       const data = await api.get(url);
       setCustomers(Array.isArray(data) ? data : []);
     } catch (err: any) {
       console.error('Failed to load customers:', err.message);
+      setListError(err.message || 'Unable to load customers. Please check that the server and database are running.');
     } finally {
       setLoadingList(false);
     }
@@ -430,11 +478,13 @@ function CustomerPageContent() {
   const loadCustomerHistory = async (identifier: string) => {
     try {
       setLoadingProfile(true);
+      setProfileError(null);
       const data = await api.get(`/customers/${encodeURIComponent(identifier)}/history`);
       setCustomerData(data);
     } catch (err: any) {
       console.error('Failed to load customer profile:', err.message);
       setCustomerData(null);
+      setProfileError(err.message || 'Failed to load customer profile.');
     } finally {
       setLoadingProfile(false);
     }
@@ -745,6 +795,82 @@ function CustomerPageContent() {
     }
   };
 
+  // Open Add Custom Amount Modal
+  const handleOpenCustomAmount = () => {
+    if (!customerData) return;
+    setCustomAmountInput('');
+    setCustomNoteInput('');
+    setCustomAmountError('');
+    setShowCustomAmountModal(true);
+  };
+
+  // Submit Custom Amount + Optional Note to active visit (creating one if needed)
+  const handleSubmitCustomAmount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerData) return;
+
+    const numAmt = Math.round(parseFloat(customAmountInput) * 100) / 100;
+    if (isNaN(numAmt) || numAmt <= 0) {
+      setCustomAmountError('Please enter a valid positive amount (greater than 0).');
+      return;
+    }
+
+    try {
+      setCustomAmountSubmitting(true);
+      setCustomAmountError('');
+
+      let targetVisitId = customerData.timeline
+        .flatMap(d => d.visits)
+        .find(v => v.status === 'active')?.id;
+
+      if (!targetVisitId) {
+        const createdVisit = await api.post('/visits', {
+          staffUsername: user?.username || 'chirag',
+          customerId: customerData.customer.id,
+          customerName: customerData.customer.name,
+          customerPhone: customerData.customer.phone
+        });
+        targetVisitId = createdVisit?.id || createdVisit?.visit?.id;
+      }
+
+      if (!targetVisitId) {
+        throw new Error('Could not resolve an active visit for this customer.');
+      }
+
+      await api.post(`/visits/${targetVisitId}/custom-amount`, {
+        amount: numAmt,
+        note: customNoteInput.trim() || undefined
+      });
+
+      setShowCustomAmountModal(false);
+      setSelectedVisitId(targetVisitId);
+      setActiveTab('today');
+      if (selectedPhone) {
+        await loadCustomerHistory(selectedPhone);
+      }
+    } catch (err: any) {
+      setCustomAmountError(err.message || 'Failed to add custom amount.');
+    } finally {
+      setCustomAmountSubmitting(false);
+    }
+  };
+
+  // Clear Custom Amount on active visit
+  const handleClearCustomAmount = async (visitId: string) => {
+    if (!confirm('Remove the custom amount from this active visit?')) return;
+    try {
+      setClearingCustomAmount(true);
+      await api.delete(`/visits/${visitId}/custom-amount`);
+      if (selectedPhone) {
+        await loadCustomerHistory(selectedPhone);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to remove custom amount');
+    } finally {
+      setClearingCustomAmount(false);
+    }
+  };
+
   // Close active visit handling surplus advance (Change refund vs. Save to next visit wallet)
   const handleCloseVisitWithSurplus = async (sessionId: string, surplusAction: 'refund' | 'carry_forward', surplusAmount: number) => {
     const confirmMsg = surplusAction === 'refund'
@@ -936,14 +1062,30 @@ function CustomerPageContent() {
     return acc;
   }, {});
 
-  // Day-wide totals (across all visits on this date)
-  const dayTotalBilled = currentVisits.reduce((sum, v) => sum + v.totalBill, 0);
-  const dayTotalPaid = currentVisits.reduce((sum, v) => {
-    const vPaid = v.payments.reduce((pSum, p) => pSum + (p.amount || 0), 0);
-    return sum + vPaid;
-  }, 0);
+  // Day-wide totals (across all visits on this date, including live running active visit)
+  const getLiveVisitBill = (v: VisitDetail) => {
+    if (v.status === 'active') {
+      const tSum = (v.tablePlays || []).reduce((s, tp) => s + getLivePlayCost(tp), 0);
+      const oSum = (v.orders || []).reduce((s, o) => s + (o.total || 0), 0);
+      return Math.round((tSum + oSum + (v.customAmount || 0)) * 100) / 100;
+    }
+    return typeof v.totalBill === 'number' ? v.totalBill : 0;
+  };
+
+  const dayTotalBilled = Math.round(currentVisits.reduce((sum, v) => sum + getLiveVisitBill(v), 0) * 100) / 100;
+  const dayTotalPaid = Math.round(currentVisits.reduce((sum, v) => {
+    const directPaid = (v.payments || [])
+      .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+      .reduce((pSum, p) => pSum + (p.amount || 0), 0);
+    if (v.status !== 'active' && typeof v.paidAmount === 'number') {
+      return sum + Math.min(getLiveVisitBill(v), v.paidAmount);
+    }
+    return sum + Math.min(getLiveVisitBill(v), Math.max(0, directPaid));
+  }, 0) * 100) / 100;
+  const dayTotalRemaining = Math.max(0, Math.round((dayTotalBilled - dayTotalPaid) * 100) / 100);
   const dayGameSubtotal = currentVisits.flatMap(v => v.tablePlays).reduce((sum, tp) => sum + getLivePlayCost(tp), 0);
   const dayCafeSubtotal = currentVisits.flatMap(v => v.orders).reduce((sum, o) => sum + o.total, 0);
+  const dayCustomSubtotal = currentVisits.reduce((sum, v) => sum + (v.customAmount || 0), 0);
 
   // Active visit bill & balance specifically for payment & closing
   const activeVisitTotalBilled = activeVisit ? activeVisit.totalBill : 0;
@@ -1077,12 +1219,12 @@ function CustomerPageContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans overflow-x-hidden">
 
       {/* TOP BAR */}
       <div className="bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 shadow-sm sticky top-14 md:top-0 z-30">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
             <button
               onClick={() => router.push('/dashboard')}
               className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition-colors flex items-center gap-1.5 text-xs font-bold"
@@ -1149,6 +1291,22 @@ function CustomerPageContent() {
               <Loader2 className="w-6 h-6 animate-spin text-slate-600" />
               <p className="text-xs font-semibold">Loading dedicated customer account...</p>
             </div>
+          ) : profileError ? (
+            <div className="bg-rose-50 rounded-2xl border border-rose-200 p-8 text-center space-y-3 shadow-xs">
+              <AlertCircle className="w-8 h-8 text-rose-600 mx-auto" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-rose-900">Unable to load customer account</p>
+                <p className="text-xs text-rose-700">{profileError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => selectedPhone && loadCustomerHistory(selectedPhone)}
+                className="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
           ) : !customerData ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-slate-500 text-xs shadow-xs">
               Customer profile not found.
@@ -1167,6 +1325,21 @@ function CustomerPageContent() {
                         <h2 className="text-xl font-bold text-slate-900 font-display">
                           {customerData.customer.name}
                         </h2>
+                        <button
+                          type="button"
+                          onClick={() => setEditCustomerTarget({
+                            id: customerData.customer.id,
+                            name: customerData.customer.name,
+                            firstName: customerData.customer.firstName,
+                            lastName: customerData.customer.lastName,
+                            phone: customerData.customer.phone,
+                          })}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
+                          title="Edit customer details or delete customer"
+                          aria-label="Edit customer details"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                         {customerData.customer.phone.startsWith('WALK-') ? (
                           <div className="flex items-center gap-2">
                             <span className="text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
@@ -1408,111 +1581,146 @@ function CustomerPageContent() {
                 </div>
 
                 {/* 4 Clean Customer KPI Metrics */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  {/* Card 1: Total Unpaid (Udhar) */}
-                  <div className={`p-4 rounded-xl border flex flex-col justify-between ${
-                    customerData.customer.currentUdharDue > 0 
-                      ? 'bg-rose-50/70 border-rose-200 text-rose-900' 
-                      : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                  }`}>
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold uppercase tracking-wider block font-mono">
-                          Outstanding Balance
-                        </span>
-                      </div>
-                      <span className={`text-xl font-black mt-1 block font-display ${
-                        customerData.customer.currentUdharDue > 0 ? 'text-rose-700' : 'text-emerald-700'
-                      }`}>
-                        ₹{customerData.customer.currentUdharDue.toFixed(2)}
-                      </span>
-                      {customerAdvanceWalletBalance > 0 && (
-                        <div className="mt-1 pt-1 border-t border-emerald-200/60 flex items-center justify-between text-[10px] text-emerald-800 font-mono font-bold">
-                          <span>Wallet Deposit:</span>
-                          <span>+₹{customerAdvanceWalletBalance.toFixed(2)}</span>
-                        </div>
-                      )}
-                    </div>
-                    {customerData.customer.currentUdharDue > 0 ? (
-                      <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                        <button
-                          onClick={() => setShowSettleModal(true)}
-                          className="flex-1 min-w-[90px] py-1 px-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[10px] font-bold shadow-2xs transition-all text-center cursor-pointer"
-                        >
-                          Settle Balance →
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUdharModalTab('balances');
-                            setShowUdharBreakdown(true);
-                          }}
-                          className="py-1 px-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300/80 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer flex items-center gap-1"
-                          title="View dates and visits breakdown"
-                        >
-                          <Info className="w-3 h-3" />
-                          <span>Breakdown</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUdharModalTab('history');
-                            setShowUdharBreakdown(true);
-                          }}
-                          className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300/80 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer flex items-center gap-1"
-                          title="View Debt Settlement History"
-                        >
-                          <Clock className="w-3 h-3" />
-                          <span>History</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="mt-2 flex items-center justify-between flex-wrap gap-2">
-                        <span className="text-[10px] text-emerald-700 font-bold block">
-                          ✓ All Clear (Zero Balance)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUdharModalTab('history');
-                            setShowUdharBreakdown(true);
-                          }}
-                          className="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer flex items-center gap-1"
-                        >
-                          <Clock className="w-3 h-3" />
-                          <span>Settlement History</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {/* Card 1: Total Outstanding (Includes Visits + Legacy Old Outstandings) */}
+                  {(() => {
+                    const totalOutstanding = customerData.customer.currentUdharDue || 0;
+                    const legDue = customerData.customer.unpaidLegacyDue || 0;
+                    const todayDue = customerData.customer.unpaidTodayVisitsDue || 0;
+                    const earlierDue = customerData.customer.unpaidEarlierVisitsDue || 0;
+                    const liveOpenDue = customerData.customer.activeVisitsDue ?? 0;
 
-                  {/* Card 2: Today / Selected Date Spend */}
+                    return (
+                      <div className={`p-4 rounded-xl border flex flex-col justify-between ${
+                        totalOutstanding > 0
+                          ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+                          : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                      }`}>
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider font-mono">
+                              Total Outstanding
+                            </span>
+                            {legDue > 0 && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-mono whitespace-nowrap">
+                                Incl. Legacy
+                              </span>
+                            )}
+                          </div>
+
+                          <span className={`text-xl font-black mt-1 block font-display ${
+                            totalOutstanding > 0 ? 'text-rose-700' : 'text-emerald-700'
+                          }`}>
+                            ₹{totalOutstanding.toFixed(2)}
+                          </span>
+
+                          {totalOutstanding > 0 && (
+                            <p className="text-[10px] text-rose-800/80 font-mono mt-1 leading-snug">
+                              {[
+                                todayDue > 0 ? `Today: ₹${todayDue.toFixed(0)}` : null,
+                                earlierDue > 0 ? `Earlier Visits: ₹${earlierDue.toFixed(0)}` : null,
+                                legDue > 0 ? `Old Outstandings: ₹${legDue.toFixed(0)}` : null,
+                              ].filter(Boolean).join(' • ') || 'Recorded pending credit'}
+                            </p>
+                          )}
+
+                          {liveOpenDue > 0 && (
+                            <p className="text-[10px] text-blue-700 font-mono font-semibold mt-1">
+                              + ₹{liveOpenDue.toFixed(0)} live open visit
+                            </p>
+                          )}
+
+                          {customerAdvanceWalletBalance > 0 && (
+                            <div className="mt-1.5 pt-1 border-t border-emerald-200/60 flex items-center justify-between text-[10px] text-emerald-800 font-mono font-bold">
+                              <span>Wallet Deposit:</span>
+                              <span>+₹{customerAdvanceWalletBalance.toFixed(2)}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {totalOutstanding > 0 ? (
+                          <div className="mt-2.5 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setShowSettleModal(true)}
+                              className="flex-1 py-1.5 px-2.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[10px] font-bold shadow-2xs transition-all text-center cursor-pointer whitespace-nowrap"
+                            >
+                              Collect Payment →
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPassbookFilter('unpaid');
+                                setActiveTab('history');
+                              }}
+                              className="py-1.5 px-2.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300/80 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer whitespace-nowrap"
+                              title="See all unpaid bills and Old Outstandings in Passbook"
+                            >
+                              Unpaid List
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[10px] text-emerald-700 font-bold">
+                              ✓ All Clear
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPassbookFilter('all');
+                                setActiveTab('history');
+                              }}
+                              className="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer flex items-center gap-1"
+                            >
+                              <span>View Passbook →</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Card 2: Today's Totals (Sum of all visits today / selected date) */}
                   <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
                     <div>
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block font-mono">
-                        {isViewingToday ? "Today's Spend" : `Spend on ${formatDisplayDate(selectedDate)}`}
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">
+                          {isViewingToday ? "Today's Totals" : `Totals (${formatDisplayDate(selectedDate)})`}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                          {currentVisits.length} {currentVisits.length === 1 ? 'Visit' : 'Visits'}
+                        </span>
+                      </div>
                       <span className="text-xl font-extrabold text-slate-900 mt-1 block font-display">
                         ₹{dayTotalBilled.toFixed(2)}
                       </span>
+                      <div className="mt-1 flex items-center gap-2 text-[10px] font-mono font-semibold flex-wrap">
+                        <span className="text-emerald-700">Paid: ₹{dayTotalPaid.toFixed(0)}</span>
+                        {dayTotalRemaining > 0 && (
+                          <span className="text-rose-700">• Pending: ₹{dayTotalRemaining.toFixed(0)}</span>
+                        )}
+                      </div>
                     </div>
                     <span className="text-[10px] text-slate-400 font-semibold mt-2 block font-mono">
-                      Tables ₹{dayGameSubtotal.toFixed(0)} • Items ₹{dayCafeSubtotal.toFixed(0)}
+                      Tables ₹{dayGameSubtotal.toFixed(0)} • Items ₹{dayCafeSubtotal.toFixed(0)}{dayCustomSubtotal !== 0 ? ` • Custom ₹${dayCustomSubtotal.toFixed(0)}` : ''}
                     </span>
                   </div>
 
-                  {/* Card 3: Lifetime Spend */}
+                  {/* Card 3: Lifetime Summary */}
                   <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
                     <div>
                       <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block font-mono">
-                        Lifetime Spend
+                        Overall Account
                       </span>
                       <span className="text-xl font-extrabold text-slate-900 mt-1 block font-display">
                         ₹{(customerData.customer.lifetimeSpend || 0).toFixed(2)}
                       </span>
+                      <span className="text-[10px] text-emerald-700 font-mono font-semibold mt-1 block">
+                        Total Paid: ₹{(customerData.customer.lifetimePaid || 0).toFixed(2)}
+                      </span>
                     </div>
                     <span className="text-[10px] text-slate-400 font-semibold mt-2 block">
-                      Total lounge expenditure
+                      LifetimeSpend (all sessions &amp; credit)
                     </span>
                   </div>
 
@@ -1528,9 +1736,16 @@ function CustomerPageContent() {
                     </div>
                     <span className="text-[10px] text-slate-300 font-medium mt-2 block">
                       {customerData.legacySessions && customerData.legacySessions.length > 0 ? (
-                        <span className="text-purple-300 font-bold">
-                          +{customerData.legacySessions.length} Past Sessions in Archive
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPassbookFilter('all');
+                            setActiveTab('history');
+                          }}
+                          className="text-purple-300 hover:text-purple-200 font-bold cursor-pointer text-left"
+                        >
+                          +{customerData.legacySessions.length} Legacy Sessions in Passbook →
+                        </button>
                       ) : (
                         <span>Member since {new Date(customerData.customer.memberSince).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</span>
                       )}
@@ -1540,17 +1755,17 @@ function CustomerPageContent() {
               </div>
 
               {/* View Switcher Tabs & Quick Action Buttons */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     onClick={() => setActiveTab('today')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       activeTab === 'today'
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
-                    <Clock className="w-3.5 h-3.5" />
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {isViewingToday
                         ? "Today's Activity"
@@ -1560,35 +1775,35 @@ function CustomerPageContent() {
 
                   <button
                     onClick={() => setActiveTab('history')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       activeTab === 'history'
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Visit Timeline</span>
-                    {customerData.timeline.length > 0 && (
-                      <span className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                    <Receipt className="w-3.5 h-3.5 shrink-0" />
+                    <span>Passbook</span>
+                    {(customerData.passbook?.length || customerData.customer.totalVisits) > 0 && (
+                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                         activeTab === 'history' ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
                       }`}>
-                        {customerData.timeline.length}
+                        {customerData.passbook?.length ?? customerData.customer.totalVisits}
                       </span>
                     )}
                   </button>
 
                   <button
                     onClick={() => setActiveTab('legacy')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       activeTab === 'legacy'
                         ? 'bg-purple-900 text-white shadow-xs'
                         : 'bg-white border border-purple-200 text-purple-700 hover:bg-purple-50 hover:text-purple-900'
                     }`}
                   >
-                    <FileText className="w-3.5 h-3.5 text-purple-400" />
+                    <FileText className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                     <span>Past Session Archive</span>
                     {customerData.legacySessions && customerData.legacySessions.length > 0 && (
-                      <span className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                         activeTab === 'legacy' ? 'bg-purple-800 text-purple-200' : 'bg-purple-100 text-purple-800'
                       }`}>
                         {customerData.legacySessions.length}
@@ -1597,15 +1812,15 @@ function CustomerPageContent() {
                   </button>
                 </div>
 
-                {/* Direct Action Buttons */}
-                <div className="flex items-center gap-2.5">
+                {/* Direct Action Buttons (Compact, Uniform Width & Height, Single Line) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 shrink-0">
                   <button
                     onClick={handleOpenAddAdvance}
-                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer"
+                    className="w-full h-7 px-2 bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-white rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer whitespace-nowrap"
                     title="Record upfront advance payment / deposit from customer"
                   >
-                    <Coins className="w-4 h-4 text-emerald-200" />
-                    <span>+ Add Advance</span>
+                    <Coins className="w-3 h-3 text-emerald-200 shrink-0" />
+                    <span>+ Advance</span>
                   </button>
 
                   <button
@@ -1619,18 +1834,27 @@ function CustomerPageContent() {
                       setPs4PlayerCount(1);
                       setShowAssignTableModal(true);
                     }}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer"
+                    className="w-full h-7 px-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer whitespace-nowrap"
                   >
-                    <Plus className="w-4 h-4 text-emerald-400" />
+                    <Plus className="w-3 h-3 text-emerald-400 shrink-0" />
                     <span>Assign Table</span>
                   </button>
 
                   <button
                     onClick={handleOpenAddOrder}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs transition-all cursor-pointer"
+                    className="w-full h-7 px-2 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer whitespace-nowrap"
                   >
-                    <Plus className="w-4 h-4 text-white" />
-                    <span>Add Item / Order</span>
+                    <Plus className="w-3 h-3 text-white shrink-0" />
+                    <span>Add Item</span>
+                  </button>
+
+                  <button
+                    onClick={handleOpenCustomAmount}
+                    className="w-full h-7 px-2 bg-amber-600 hover:bg-amber-500 active:scale-95 text-white rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                    title="Add a custom charge with optional note to this visit"
+                  >
+                    <Plus className="w-3 h-3 text-amber-100 shrink-0" />
+                    <span>Add Custom Amount</span>
                   </button>
                 </div>
               </div>
@@ -1641,7 +1865,7 @@ function CustomerPageContent() {
 
                   {/* SECONDARY VISIT SWITCHER (Only shown when there are 2+ visits on this date) */}
                   {currentVisits.length > 1 && (
-                    <div className="flex items-center gap-2 px-1">
+                    <div className="flex items-center gap-2 px-1 flex-wrap">
                       <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-mono mr-1">
                         Switch Visit:
                       </span>
@@ -1783,7 +2007,7 @@ function CustomerPageContent() {
                                   return (
                                     <div
                                       key={tp.id}
-                                      className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                                      className={`p-3 rounded-xl border transition-all flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
                                         isLive
                                           ? 'bg-blue-50/70 border-blue-200 shadow-2xs'
                                           : 'bg-white border-slate-200 hover:border-slate-300'
@@ -1902,19 +2126,21 @@ function CustomerPageContent() {
                                           </button>
                                         )}
 
-                                        {/* Compact Delete Table Button - Icon Only */}
-                                        <button
-                                          onClick={() => handleDeleteTablePlay(selectedVisit.id, tp.id)}
-                                          disabled={deletingPlayId === tp.id}
-                                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                                          title="Delete Table Entry"
-                                        >
-                                          {deletingPlayId === tp.id ? (
-                                            <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
-                                          ) : (
-                                            <Trash2 className="w-4 h-4" />
-                                          )}
-                                        </button>
+                                        {/* Compact Delete Table Button - Active Visits Only */}
+                                        {isSelectedVisitActive && (
+                                          <button
+                                            onClick={() => handleDeleteTablePlay(selectedVisit.id, tp.id)}
+                                            disabled={deletingPlayId === tp.id}
+                                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                                            title="Delete Table Entry"
+                                          >
+                                            {deletingPlayId === tp.id ? (
+                                              <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+                                            ) : (
+                                              <Trash2 className="w-4 h-4" />
+                                            )}
+                                          </button>
+                                        )}
                                       </div>
                                     </div>
                                   );
@@ -1948,7 +2174,7 @@ function CustomerPageContent() {
                                 <p className="text-[11px] text-slate-400 mt-1">Use the <strong>[+ Add Item / Order]</strong> button above to add drinks or snacks.</p>
                               </div>
                             ) : (
-                              <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
+                              <div className="bg-white rounded-xl border border-slate-200/80 overflow-x-auto">
                                 <table className="w-full text-xs text-left">
                                   <thead>
                                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">
@@ -2057,6 +2283,36 @@ function CustomerPageContent() {
                                   <span>Items / Cafe Orders Total:</span>
                                   <span className="font-mono font-bold text-slate-900">₹{displayCafeSubtotal.toFixed(2)}</span>
                                 </div>
+
+                                {/* 2b. Custom Amount (with optional small-font note) */}
+                                {(selectedVisit.customAmount || 0) !== 0 && (
+                                  <div className="flex items-start justify-between py-1 text-slate-600 border-b border-slate-100 gap-3">
+                                    <div className="min-w-0">
+                                      <span>Custom Amount:</span>
+                                      {selectedVisit.customAmountNote && (
+                                        <p className="text-[10px] text-slate-400 font-normal leading-snug mt-0.5 break-words">
+                                          Note: {selectedVisit.customAmountNote}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="font-mono font-bold text-slate-900">
+                                        ₹{(selectedVisit.customAmount || 0).toFixed(2)}
+                                      </span>
+                                      {isSelectedVisitActive && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleClearCustomAmount(selectedVisit.id)}
+                                          disabled={clearingCustomAmount}
+                                          title="Remove custom amount"
+                                          className="p-0.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer disabled:opacity-50"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
 
                                 {/* 3. Current Visit Bill */}
                                 <div className="flex items-center justify-between py-1.5 text-slate-900 font-bold border-b border-slate-100">
@@ -2282,103 +2538,26 @@ function CustomerPageContent() {
                                     )}
                                   </div>
                                 ) : effectiveVisitDue > 0 ? (
-                                  customerCreditDue > 0 ? (
-                                    <div className="flex items-center gap-2.5 flex-wrap">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setPaymentCloseModal({
-                                            open: true,
-                                            mode: 'all',
-                                            visitId: selectedVisit.id,
-                                            visitTotal: selectedVisitBalanceDue,
-                                            previousCreditDue: customerCreditDue
-                                          });
-                                        }}
-                                        className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-2"
-                                      >
-                                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                                        <span>Pay All ₹{grandTotalCollectible.toFixed(2)} (Visit + Udhar)</span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setPaymentCloseModal({
-                                            open: true,
-                                            mode: 'visit',
-                                            visitId: selectedVisit.id,
-                                            visitTotal: selectedVisitBalanceDue,
-                                            previousCreditDue: customerCreditDue
-                                          });
-                                        }}
-                                        className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 active:scale-95 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-2"
-                                      >
-                                        <span>
-                                          {customerAdvanceWalletBalance > 0
-                                            ? `Pay Remaining Visit (₹${effectiveVisitDue.toFixed(2)})`
-                                            : `Pay Visit Only (₹${effectiveVisitDue.toFixed(2)})`}
-                                        </span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setPaymentCloseModal({
-                                            open: true,
-                                            mode: 'partial',
-                                            visitId: selectedVisit.id,
-                                            visitTotal: selectedVisitBalanceDue,
-                                            previousCreditDue: customerCreditDue
-                                          });
-                                        }}
-                                        className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 active:scale-95 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-2"
-                                      >
-                                        <CreditCard className="w-4 h-4 text-slate-500" />
-                                        <span>Custom Amount</span>
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <div className="flex items-center gap-2.5 flex-wrap">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setPaymentCloseModal({
-                                            open: true,
-                                            mode: 'visit',
-                                            visitId: selectedVisit.id,
-                                            visitTotal: selectedVisitBalanceDue,
-                                            previousCreditDue: 0
-                                          });
-                                        }}
-                                        className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-2"
-                                      >
-                                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                                        <span>
-                                          {customerAdvanceWalletBalance > 0
-                                            ? `Pay Remaining Visit (₹${effectiveVisitDue.toFixed(2)})`
-                                            : `Full Payment (₹${effectiveVisitDue.toFixed(2)})`}
-                                        </span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setPaymentCloseModal({
-                                            open: true,
-                                            mode: 'partial',
-                                            visitId: selectedVisit.id,
-                                            visitTotal: selectedVisitBalanceDue,
-                                            previousCreditDue: 0
-                                          });
-                                        }}
-                                        className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 active:scale-95 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-2"
-                                      >
-                                        <CreditCard className="w-4 h-4 text-slate-500" />
-                                        <span>Partial Payment</span>
-                                      </button>
-                                    </div>
-                                  )
+                                  <div className="w-full flex items-center justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPaymentCloseModal({
+                                          open: true,
+                                          mode: customerCreditDue > 0 ? 'all' : 'visit',
+                                          visitId: selectedVisit.id,
+                                          visitTotal: selectedVisitBalanceDue,
+                                          previousCreditDue: customerCreditDue
+                                        });
+                                      }}
+                                      title={`Settle & close visit (₹${(customerCreditDue > 0 ? grandTotalCollectible : effectiveVisitDue).toFixed(2)})`}
+                                      className="px-7 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl text-sm font-bold shadow-sm shadow-emerald-600/25 hover:shadow-md hover:shadow-emerald-600/30 transition-all cursor-pointer inline-flex items-center justify-center gap-2"
+                                    >
+                                      <CreditCard className="w-4 h-4 text-emerald-100 shrink-0" />
+                                      <span>Pay</span>
+                                      <ArrowRight className="w-4 h-4 text-emerald-100 shrink-0" />
+                                    </button>
+                                  </div>
                                 ) : selectedVisitSurplusAdvance > 0 ? (
                                   <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full">
                                     <button
@@ -2457,12 +2636,16 @@ function CustomerPageContent() {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      const hasCreditRecords = Boolean(selectedVisit.creditRecords && selectedVisit.creditRecords.some((c: any) => c.status === 'unpaid'));
+                                      const isUnsettledWalkin = Boolean((customerData.customer.phone.startsWith('WALK-') || selectedVisit.paymentStatus === 'unsettled') && !hasCreditRecords);
                                       setPaymentCloseModal({
                                         open: true,
                                         mode: 'visit',
                                         visitId: selectedVisit.id,
                                         visitTotal: selectedVisitBalanceDue,
-                                        previousCreditDue: 0
+                                        previousCreditDue: 0,
+                                        isClosedVisit: true,
+                                        isUnsettledWalkin
                                       });
                                     }}
                                     className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer shadow-2xs"
@@ -2511,224 +2694,411 @@ function CustomerPageContent() {
                 </div>
               )}
 
-              {/* TAB 2: LIFETIME DAY-WISE HISTORY */}
-              {activeTab === 'history' && (
-                <div className="space-y-4">
-                  {customerData.timeline.length === 0 ? (
-                    <div className="p-12 text-center text-slate-500 text-xs bg-white rounded-2xl border border-slate-200 space-y-2">
-                      <p className="font-bold text-slate-800 text-sm">No new visits recorded yet in this software.</p>
-                      <p className="text-slate-500 max-w-md mx-auto">
-                        Real visits will appear here as they occur. All historical lounge sessions prior to release are safely preserved in the <strong>Past Session Archive</strong> tab.
-                      </p>
-                      {customerData.legacySessions && customerData.legacySessions.length > 0 && (
-                        <div className="pt-2">
-                          <button
-                            onClick={() => setActiveTab('legacy')}
-                            className="px-4 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-purple-600" />
-                            <span>View {customerData.legacySessions.length} Past Archived Sessions →</span>
-                          </button>
-                        </div>
-                      )}
+              {/* TAB 2: UNIFIED PASSBOOK (EVERY BILL, EVERY PAYMENT + OLD OUTSTANDINGS) */}
+              {activeTab === 'history' && (() => {
+                const entries = customerData.passbook || [];
+                const filteredEntries = entries.filter((entry) => {
+                  if (passbookFilter === 'payments') {
+                    return (
+                      entry.entryType === 'payment' ||
+                      entry.entryType === 'wallet_deposit' ||
+                      entry.entryType === 'wallet_deduction' ||
+                      entry.entryType === 'refund'
+                    );
+                  }
+                  if (passbookFilter === 'unpaid') {
+                    return entry.isUnpaid;
+                  }
+                  return true;
+                });
+
+                const togglePassbookExpand = (id: string) => {
+                  setExpandedPassbookIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(id)) next.delete(id);
+                    else next.add(id);
+                    return next;
+                  });
+                };
+
+                const paymentEntriesCount = entries.filter(
+                  (e) =>
+                    e.entryType === 'payment' ||
+                    e.entryType === 'wallet_deposit' ||
+                    e.entryType === 'wallet_deduction' ||
+                    e.entryType === 'refund'
+                ).length;
+                const unpaidEntriesCount = entries.filter((e) => e.isUnpaid).length;
+
+                return (
+                  <div className="space-y-4">
+                    {/* Passbook Header & Simple Filters */}
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPassbookFilter('all')}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            passbookFilter === 'all'
+                              ? 'bg-slate-900 text-white shadow-xs'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          <span>All Activity</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                            passbookFilter === 'all' ? 'bg-slate-700 text-slate-200' : 'bg-white text-slate-700'
+                          }`}>
+                            {entries.length}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPassbookFilter('payments')}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            passbookFilter === 'payments'
+                              ? 'bg-emerald-700 text-white shadow-xs'
+                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                          }`}
+                        >
+                          <span>Payments Only</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                            passbookFilter === 'payments' ? 'bg-emerald-800 text-emerald-100' : 'bg-white text-emerald-800'
+                          }`}>
+                            {paymentEntriesCount}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPassbookFilter('unpaid')}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            passbookFilter === 'unpaid'
+                              ? 'bg-rose-700 text-white shadow-xs'
+                              : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                          }`}
+                        >
+                          <span>Unpaid Only</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                            passbookFilter === 'unpaid' ? 'bg-rose-800 text-rose-100' : 'bg-white text-rose-800'
+                          }`}>
+                            {unpaidEntriesCount}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs font-mono">
+                        <span className="text-slate-500">
+                          Current Due:{' '}
+                          <strong className={customerData.customer.currentUdharDue > 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                            ₹{customerData.customer.currentUdharDue.toFixed(2)}
+                          </strong>
+                        </span>
+                        {(customerData.customer.activeVisitsDue ?? 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[11px]">
+                            +₹{(customerData.customer.activeVisitsDue || 0).toFixed(0)} Live Open
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  ) : (
-                    customerData.timeline.map((day) => {
-                      const dayPaid = day.visits.reduce((sum, v) => sum + (v.paidAmount ?? v.payments.reduce((s, p) => s + (p.amount || 0), 0)), 0);
-                      const dayRemaining = day.visits.reduce((sum, v) => sum + (v.balanceDue ?? Math.max(0, v.totalBill - (v.paidAmount || 0))), 0);
 
-                      return (
-                        <div key={day.date} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-                          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="font-bold text-sm text-slate-900 font-display">
-                                  {day.formattedDate}
-                                </h4>
-                                {day.isToday && (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
-                                    Today
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                                {day.visits.length} visit session{day.visits.length > 1 ? 's' : ''}
-                              </p>
-                            </div>
+                    {/* Passbook Entries Statement */}
+                    {filteredEntries.length === 0 ? (
+                      <div className="p-12 text-center text-slate-500 text-xs bg-white rounded-2xl border border-slate-200 space-y-2">
+                        <Receipt className="w-8 h-8 text-slate-300 mx-auto" />
+                        <p className="font-bold text-slate-800 text-sm">
+                          {passbookFilter === 'unpaid'
+                            ? 'No unpaid bills or pending balances'
+                            : passbookFilter === 'payments'
+                            ? 'No payments recorded yet'
+                            : 'No activity recorded for this customer yet'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                        {/* Desktop Table Column Headers */}
+                        <div className="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500 font-mono">
+                          <div className="col-span-2">Date &amp; Time</div>
+                          <div className="col-span-4">What Happened</div>
+                          <div className="col-span-2 text-right">Bill (+)</div>
+                          <div className="col-span-2 text-right">Paid (-)</div>
+                          <div className="col-span-2 text-right">Balance Left</div>
+                        </div>
 
-                            <div className="text-right">
-                              <span className="text-sm font-extrabold text-slate-900 font-display block">
-                                Total: ₹{day.totalDayBill.toFixed(2)}
-                              </span>
-                              <div className="flex items-center gap-2 justify-end mt-0.5">
-                                <span className="text-[11px] text-emerald-700 font-bold font-mono">
-                                  Paid: ₹{dayPaid.toFixed(2)}
-                                </span>
-                                {dayRemaining > 0 && (
-                                  <span className="text-[11px] text-rose-700 font-black font-mono bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
-                                    Remaining: ₹{dayRemaining.toFixed(2)}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
+                        <div className="divide-y divide-slate-100">
+                          {filteredEntries.map((entry) => {
+                            const isExpanded = expandedPassbookIds.has(entry.id);
+                            const isLegacy = entry.entryType === 'old_outstandings';
+                            const isPayment = entry.entryType === 'payment' || entry.entryType === 'wallet_deduction';
+                            const isWalletTopup = entry.entryType === 'wallet_deposit';
+                            const isRefund = entry.entryType === 'refund';
+                            const isBill = entry.entryType === 'visit_bill';
+                            const hasExpandable =
+                              (isBill && entry.details && ((entry.details.tablePlays?.length || 0) > 0 || (entry.details.orders?.length || 0) > 0 || (entry.details.customAmount || 0) !== 0)) ||
+                              isLegacy;
 
-                          {/* Itemized day details */}
-                          <div className="space-y-3">
-                            {day.visits.map((v, vIdx) => {
-                              const vPaid = v.paidAmount ?? v.payments.reduce((sum, p) => sum + (p.amount || 0), 0);
-                              const vRemaining = Math.max(0, v.totalBill - vPaid);
-                              const isPartiallyPaid = vPaid > 0 && vRemaining > 0;
-                              const isUnpaid = vPaid === 0 && vRemaining > 0;
-                              const isFullyPaid = vRemaining === 0 && v.totalBill > 0;
+                            return (
+                              <div
+                                key={entry.id}
+                                className={`transition-colors ${
+                                  isLegacy
+                                    ? 'bg-purple-50/35 hover:bg-purple-50/60'
+                                    : isPayment
+                                    ? 'bg-emerald-50/20 hover:bg-emerald-50/40'
+                                    : isWalletTopup
+                                    ? 'bg-teal-50/20 hover:bg-teal-50/40'
+                                    : entry.isUnpaid && isBill
+                                    ? 'bg-rose-50/25 hover:bg-rose-50/45'
+                                    : 'hover:bg-slate-50/80'
+                                }`}
+                              >
+                                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 px-4 py-3 items-center text-xs">
+                                  {/* Date & Time */}
+                                  <div className="md:col-span-2 flex md:flex-col items-center md:items-start justify-between gap-1">
+                                    <span className="font-bold text-slate-900 font-display text-xs">
+                                      {entry.formattedDate}
+                                    </span>
+                                    <span className="text-[10px] text-slate-400 font-mono">
+                                      {isLegacy ? 'Till Cutover' : entry.timeStr}
+                                    </span>
+                                  </div>
 
-                              return (
-                                <div
-                                  key={v.id || vIdx}
-                                  className={`p-4 rounded-xl border text-xs space-y-2.5 transition-all ${
-                                    vRemaining > 0
-                                      ? 'bg-rose-50/30 border-rose-200'
-                                      : 'bg-slate-50 border-slate-200'
-                                  }`}
-                                >
-                                  {/* Visit Header: Time, Status & Red Remaining Amount */}
-                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-slate-200/60 gap-2">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <span className="font-bold text-slate-900 text-xs font-display">
-                                        {v.id?.startsWith('QS_') ? 'Quick Sale' : `Visit ${vIdx + 1}`} at {new Date(v.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  {/* What Happened */}
+                                  <div className="md:col-span-4 min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className={`font-bold text-xs ${
+                                        isLegacy
+                                          ? 'text-purple-950'
+                                          : isPayment
+                                          ? 'text-emerald-900'
+                                          : isWalletTopup
+                                          ? 'text-teal-900'
+                                          : 'text-slate-900'
+                                      }`}>
+                                        {entry.title}
                                       </span>
-                                      {v.id?.startsWith('QS_') && (
-                                        <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 font-mono">
-                                          Counter
-                                        </span>
-                                      )}
-                                      {v.endTime && (
-                                        <span className="text-[10px] text-slate-500 font-mono">
-                                          (Closed {new Date(v.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+
+                                      {entry.method && (
+                                        <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold border ${
+                                          entry.method === 'UPI'
+                                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                            : entry.method === 'Wallet'
+                                            ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        }`}>
+                                          {entry.method}
                                         </span>
                                       )}
 
-                                      {isUnpaid ? (
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 font-mono">
-                                          ● Unpaid
+                                      {entry.statusLabel && (isBill || isLegacy || entry.entryType === 'manual_credit') && (
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold border ${
+                                          entry.statusLabel === 'Live Active'
+                                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                            : entry.statusLabel === 'Paid' || entry.statusLabel === 'Cleared'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : entry.statusLabel === 'Partially Paid'
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : entry.statusLabel === 'Written Off'
+                                            ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                                        }`}>
+                                          {entry.statusLabel}
                                         </span>
-                                      ) : isPartiallyPaid ? (
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 font-mono">
-                                          ● Partially Paid
-                                        </span>
-                                      ) : isFullyPaid ? (
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
-                                          ✓ Paid
-                                        </span>
-                                      ) : null}
+                                      )}
                                     </div>
 
-                                    {/* Bill, Paid & Remaining (clean, simple staff summary) */}
-                                    <div className="flex items-center gap-2.5 font-mono text-xs flex-wrap">
-                                      <span className="text-slate-600">
-                                        Bill: <strong className="text-slate-900">₹{v.totalBill.toFixed(2)}</strong>
-                                      </span>
-                                      {vPaid > 0 && (
-                                        <span className="text-emerald-700 font-bold">
-                                          Paid: ₹{vPaid.toFixed(2)}
-                                        </span>
+                                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                      {entry.subtitle}
+                                    </p>
+
+                                    <div className="flex items-center gap-3 mt-1 flex-wrap">
+                                      {hasExpandable && (
+                                        <button
+                                          type="button"
+                                          onClick={() => togglePassbookExpand(entry.id)}
+                                          className="text-[10px] font-bold text-slate-600 hover:text-slate-900 inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <span>{isExpanded ? 'Hide Details' : 'See Details'}</span>
+                                          <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                                        </button>
                                       )}
-                                      {vRemaining > 0 && (
-                                        <span className="text-rose-700 font-black bg-rose-100/90 px-2 py-0.5 rounded-md border border-rose-300 text-xs shadow-2xs">
-                                          Remaining: ₹{vRemaining.toFixed(2)}
-                                        </span>
+
+                                      {entry.visitId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleJumpToUdharVisit({ date: entry.dateStr, visitId: entry.visitId })}
+                                          className="text-[10px] font-bold text-blue-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <span>Open Visit</span>
+                                          <ArrowRight className="w-3 h-3" />
+                                        </button>
+                                      )}
+
+                                      {isLegacy && (customerData.legacySessions?.length || 0) > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveTab('legacy')}
+                                          className="text-[10px] font-bold text-purple-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <span>Open {customerData.legacySessions?.length} Raw Sessions</span>
+                                          <ArrowRight className="w-3 h-3" />
+                                        </button>
                                       )}
                                     </div>
                                   </div>
 
-                                  {v.tablePlays.length > 0 && (
-                                    <div className="space-y-1">
-                                      <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Tables Played:</span>
-                                      {v.tablePlays.map(tp => (
-                                        <div key={tp.id} className="flex justify-between text-slate-600">
-                                          <span className="flex items-center gap-1.5"><Gamepad2 className="w-3 h-3 text-slate-400" /> {tp.tableName}</span>
-                                          <span className="font-mono">₹{getLivePlayCost(tp).toFixed(2)}</span>
-                                        </div>
-                                      ))}
+                                  {/* Mobile Financial Summary Grid */}
+                                  <div className="md:hidden grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 font-mono text-[11px]">
+                                    <div>
+                                      <span className="text-[9px] text-slate-400 uppercase block">Bill (+)</span>
+                                      <span className="font-bold text-slate-800">
+                                        {entry.billAmount > 0 ? `+₹${entry.billAmount.toFixed(0)}` : '—'}
+                                      </span>
                                     </div>
-                                  )}
-
-                                  {v.orders.length > 0 && (
-                                    <div className="space-y-1">
-                                      <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Items Ordered:</span>
-                                      {v.orders.map(o => (
-                                        <div key={o.id} className="flex justify-between text-slate-600">
-                                          <span className="flex items-center gap-1.5"><Coffee className="w-3 h-3 text-slate-400" /> {o.quantity}x {o.name}</span>
-                                          <span className="font-mono">₹{o.total.toFixed(2)}</span>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {v.payments && v.payments.length > 0 && (
-                                    <div className="space-y-1 pt-1.5 border-t border-slate-200/50">
-                                      <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Payments Collected:</span>
-                                      {v.payments.map((p: any) => (
-                                        <div key={p.id} className="flex justify-between text-slate-600">
-                                          <span className="flex items-center gap-1.5 font-mono text-[11px]">
-                                            {p.type === 'credit_settlement' ? (
-                                              <span className="text-blue-700 font-semibold flex items-center gap-1">
-                                                <Coins className="w-3 h-3 text-blue-600" /> Udhar Payment ({p.method})
-                                              </span>
-                                            ) : p.type === 'advance_deposit' ? (
-                                              <span className="text-teal-700 font-semibold flex items-center gap-1">
-                                                <Wallet className="w-3 h-3 text-teal-600" /> Saved to Wallet ({p.method})
-                                              </span>
-                                            ) : p.type === 'refund' ? (
-                                              <span className="text-amber-700 font-semibold flex items-center gap-1">
-                                                <Banknote className="w-3 h-3 text-amber-600" /> Cash Refund ({p.method})
-                                              </span>
-                                            ) : (
-                                              <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                                                <Banknote className="w-3 h-3 text-emerald-600" /> Visit Payment ({p.method})
-                                              </span>
-                                            )}
-                                          </span>
-                                          <span className="font-mono font-bold text-[11px]">
-                                            ₹{p.amount.toFixed(2)}
-                                          </span>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-
-                            {day.creditSettlements && day.creditSettlements.filter((cs: any) => !cs.visitId).length > 0 && (
-                              <div className="space-y-2 pt-2 border-t border-slate-100">
-                                <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Direct Counter Udhar Payments:</span>
-                                {day.creditSettlements.filter((cs: any) => !cs.visitId).map((cs: any) => (
-                                  <div key={cs.id} className="p-3 rounded-xl border border-blue-200 bg-blue-50/40 text-xs flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                      <div className="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
-                                        <CreditCard className="w-3 h-3" />
-                                      </div>
-                                      <div>
-                                        <span className="font-bold text-slate-900">Direct Udhar Settlement</span>
-                                        <p className="text-[10px] text-slate-500 font-mono">Paid at {cs.timeStr} via {cs.method}</p>
-                                      </div>
+                                    <div>
+                                      <span className="text-[9px] text-slate-400 uppercase block">Paid (-)</span>
+                                      <span className="font-bold text-emerald-700">
+                                        {entry.paidAmount > 0 ? `-₹${entry.paidAmount.toFixed(0)}` : '—'}
+                                      </span>
                                     </div>
                                     <div className="text-right">
-                                      <span className="font-mono font-black text-blue-700 text-xs">₹{cs.amount.toFixed(2)}</span>
-                                      <p className="text-[10px] text-emerald-700 font-semibold">✓ Settled to debt</p>
+                                      <span className="text-[9px] text-slate-400 uppercase block">Balance</span>
+                                      <span className={`font-black ${entry.runningDue > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                        ₹{entry.runningDue.toFixed(0)}
+                                      </span>
                                     </div>
                                   </div>
-                                ))}
+
+                                  {/* Desktop Columns */}
+                                  <div className="hidden md:block md:col-span-2 text-right font-mono font-bold">
+                                    {entry.billAmount > 0 ? (
+                                      <span className={isRefund ? 'text-amber-700' : 'text-slate-800'}>
+                                        +₹{entry.billAmount.toFixed(2)}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300">—</span>
+                                    )}
+                                  </div>
+
+                                  <div className="hidden md:block md:col-span-2 text-right font-mono font-bold">
+                                    {entry.paidAmount > 0 ? (
+                                      <span className={isWalletTopup ? 'text-teal-700' : 'text-emerald-700'}>
+                                        {isWalletTopup ? `+₹${entry.paidAmount.toFixed(2)} (W)` : `-₹${entry.paidAmount.toFixed(2)}`}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300">—</span>
+                                    )}
+                                  </div>
+
+                                  <div className="hidden md:block md:col-span-2 text-right font-mono">
+                                    <span className={`font-black text-xs ${
+                                      entry.runningDue > 0 ? 'text-rose-700' : 'text-emerald-700'
+                                    }`}>
+                                      ₹{entry.runningDue.toFixed(2)}
+                                    </span>
+                                    {entry.unpaidAmount > 0 && isBill && (
+                                      <span className="block text-[9px] text-rose-600 font-bold">
+                                        (Unpaid: ₹{entry.unpaidAmount.toFixed(0)})
+                                      </span>
+                                    )}
+                                    {isLegacy && entry.unpaidAmount > 0 && (
+                                      <span className="block text-[9px] text-rose-600 font-bold">
+                                        (Still Due: ₹{entry.unpaidAmount.toFixed(0)})
+                                      </span>
+                                    )}
+                                    {entry.runningWallet > 0 && (
+                                      <span className="block text-[9px] text-teal-700 font-bold">
+                                        Wallet: ₹{entry.runningWallet.toFixed(0)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Inline Expandable Receipt / Legacy Details */}
+                                {isExpanded && entry.details && (
+                                  <div className="px-4 pb-3 pt-1 md:pl-[16.666%] border-t border-slate-100/80 bg-slate-50/70">
+                                    {isLegacy ? (
+                                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] font-mono py-2">
+                                        <div>
+                                          <span className="text-slate-400 block text-[10px]">Legacy Sessions</span>
+                                          <strong className="text-slate-900">{entry.details.legacyCount} sessions</strong>
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400 block text-[10px]">Total Billed (Old)</span>
+                                          <strong className="text-slate-900">₹{(entry.details.legacyTotalBilled || 0).toFixed(2)}</strong>
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400 block text-[10px]">Balance Carried Oct 28</span>
+                                          <strong className="text-slate-900">₹{(entry.details.openingBalance || 0).toFixed(2)}</strong>
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400 block text-[10px]">Currently Pending</span>
+                                          <strong className={(entry.details.currentRemainingDue || 0) > 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                                            ₹{(entry.details.currentRemainingDue || 0).toFixed(2)}
+                                          </strong>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-2 py-1.5 text-xs">
+                                        {(entry.details.tablePlays?.length || 0) > 0 && (
+                                          <div className="space-y-1">
+                                            <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Tables Played</span>
+                                            {entry.details.tablePlays.map((tp: any) => (
+                                              <div key={tp.id} className="flex justify-between text-slate-700">
+                                                <span className="flex items-center gap-1.5">
+                                                  <Gamepad2 className="w-3 h-3 text-slate-400" />
+                                                  <span>{tp.tableName}</span>
+                                                </span>
+                                                <span className="font-mono">₹{getLivePlayCost(tp).toFixed(2)}</span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {(entry.details.orders?.length || 0) > 0 && (
+                                          <div className="space-y-1">
+                                            <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Cafe Items</span>
+                                            {entry.details.orders.map((o: any) => (
+                                              <div key={o.id} className="flex justify-between text-slate-700">
+                                                <span className="flex items-center gap-1.5">
+                                                  <Coffee className="w-3 h-3 text-slate-400" />
+                                                  <span>{o.quantity}x {o.name}</span>
+                                                </span>
+                                                <span className="font-mono">₹{Number(o.total).toFixed(2)}</span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {(entry.details.customAmount || 0) !== 0 && (
+                                          <div className="flex justify-between text-slate-700">
+                                            <div>
+                                              <span className="flex items-center gap-1.5">
+                                                <Coins className="w-3 h-3 text-amber-500" />
+                                                <span>Custom Amount</span>
+                                              </span>
+                                              {entry.details.customAmountNote && (
+                                                <p className="text-[10px] text-slate-500 pl-4.5">
+                                                  {entry.details.customAmountNote}
+                                                </p>
+                                              )}
+                                            </div>
+                                            <span className="font-mono">₹{Number(entry.details.customAmount).toFixed(2)}</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                            )}
-                          </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })
-                  )}
-                </div>
-              )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* TAB 3: PAST SESSION ARCHIVE */}
               {activeTab === 'legacy' && (
@@ -2760,6 +3130,8 @@ function CustomerPageContent() {
                     <div className="relative">
                       <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
                       <input
+                        id="legacy-sessions-search"
+                        name="legacySearch"
                         type="text"
                         placeholder="Filter archived sessions by item name, table, staff, or date..."
                         value={legacySearchTerm}
@@ -2966,6 +3338,8 @@ function CustomerPageContent() {
               <div className="relative w-full sm:w-80">
                 <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
                 <input
+                  id="customers-directory-search"
+                  name="customerDirectorySearch"
                   type="text"
                   placeholder="Search customer by name or phone number..."
                   value={searchQuery}
@@ -2974,6 +3348,27 @@ function CustomerPageContent() {
                 />
               </div>
             </div>
+
+            {/* Directory Error Banner */}
+            {listError && (
+              <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-bold">Failed to load customer directory</p>
+                    <p className="text-xs text-rose-700 mt-0.5">{listError}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadCustomers(searchQuery.trim())}
+                  className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
 
             {/* Customers Table */}
             <div className="overflow-x-auto">
@@ -2993,6 +3388,12 @@ function CustomerPageContent() {
                       <td colSpan={5} className="py-12 text-center text-slate-400">
                         <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-slate-600" />
                         Loading registered customers...
+                      </td>
+                    </tr>
+                  ) : listError ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-rose-600 font-semibold">
+                        Unable to fetch customers while server connection is down.
                       </td>
                     </tr>
                   ) : customers.length === 0 ? (
@@ -3024,6 +3425,24 @@ function CustomerPageContent() {
                                 <span className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
                                   {c.name}
                                 </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditCustomerTarget({
+                                      id: c.id,
+                                      name: c.name,
+                                      firstName: c.firstName,
+                                      lastName: c.lastName,
+                                      phone: c.phone,
+                                    });
+                                  }}
+                                  className="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                                  title={`Edit ${c.name}`}
+                                  aria-label={`Edit ${c.name}`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
                                 {isWalkIn && (
                                   <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
                                     Walk-in
@@ -3171,7 +3590,7 @@ function CustomerPageContent() {
               {/* Step 1: Select Table */}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 font-mono">
-                  1. Choose Table {assignTableSelected ? `(Selected: ${assignTableSelected.name || `${assignTableSelected.gameType} Table ${assignTableSelected.number}`})` : ''}
+                  1. Choose Table {assignTableSelected ? `(Selected: ${assignTableSelected.name || (assignTableSelected.gameType === 'PS4' ? `Station ${assignTableSelected.number}` : `${assignTableSelected.gameType} Table ${assignTableSelected.number}`)})` : ''}
                 </label>
                 <div className="space-y-2">
                   {loadingTables ? (
@@ -3184,7 +3603,7 @@ function CustomerPageContent() {
                     floorTables.filter(t => t.status !== 'occupied').map((t) => {
                       const isPS4 = t.gameType === 'PS4';
                       const isSelected = assignTableSelected?.id === t.id;
-                      const tableRate = t.ratePerHour || (t.gameType === 'MidSnooker' ? 220 : 160);
+                      const tableRate = t.ratePerHour || (isPS4 ? 80 : t.gameType === 'MidSnooker' ? 220 : 160);
 
                       return (
                         <div
@@ -3204,7 +3623,7 @@ function CustomerPageContent() {
                             </div>
                             <div>
                               <h4 className="font-bold text-xs text-slate-900">
-                                {t.name || `${t.gameType} Table ${t.number}`}
+                                {t.name || (isPS4 ? `Station ${t.number}` : `${t.gameType} Table ${t.number}`)}
                               </h4>
                               <p className="text-[10px] text-slate-500 font-mono">
                                 {isPS4 ? 'PlayStation 4' : `${t.gameType} Billiards`} • Rate: ₹{tableRate}/hr
@@ -3367,7 +3786,7 @@ function CustomerPageContent() {
                     {/* Cost Preview */}
                     {(() => {
                       const { durationMins } = computeAssignTimes();
-                      let rate = assignTableSelected.ratePerHour || (assignTableSelected.gameType === 'MidSnooker' ? 220 : 160);
+                      let rate = assignTableSelected.ratePerHour || (assignTableSelected.gameType === 'PS4' ? 80 : assignTableSelected.gameType === 'MidSnooker' ? 220 : 160);
                       if (assignTableSelected.gameType === 'PS4') {
                         rate = ps4PlayerCount === 1 ? 80 : ps4PlayerCount === 2 ? 150 : 200;
                       }
@@ -3744,6 +4163,8 @@ function CustomerPageContent() {
           previousCreditDue={paymentCloseModal.previousCreditDue ?? 0}
           advanceBalance={customerData.customer.advanceBalance || 0}
           initialMode={paymentCloseModal.mode}
+          isClosedVisit={paymentCloseModal.isClosedVisit}
+          isUnsettledWalkin={paymentCloseModal.isUnsettledWalkin}
           onClose={() => setPaymentCloseModal(null)}
           onOpenRegisterWalkin={() => setShowRegisterWalkinModal(true)}
           onSuccess={async () => {
@@ -3848,6 +4269,8 @@ function CustomerPageContent() {
                     ₹
                   </span>
                   <input
+                    id="advance-payment-amount"
+                    name="advanceAmount"
                     type="number"
                     step="any"
                     min="1"
@@ -3915,6 +4338,8 @@ function CustomerPageContent() {
                   Notes (Optional)
                 </label>
                 <input
+                  id="advance-payment-notes"
+                  name="advanceNotes"
                   type="text"
                   placeholder="e.g. Upfront advance for cafe & games"
                   value={advanceNotes}
@@ -3958,6 +4383,164 @@ function CustomerPageContent() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* MODAL 12: ADD CUSTOM AMOUNT (Extra Visit Charge + Optional Note) */}
+      {showCustomAmountModal && customerData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md shadow-xl overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 font-display">
+                    Add Custom Amount
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {customerData.customer.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomAmountModal(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitCustomAmount} className="p-6 space-y-4">
+              {customAmountError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{customAmountError}</span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="custom-visit-amount" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Custom Amount (₹) <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400 font-mono">
+                    ₹
+                  </span>
+                  <input
+                    id="custom-visit-amount"
+                    name="customAmount"
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    required
+                    autoFocus
+                    placeholder="e.g. 150"
+                    value={customAmountInput}
+                    onChange={(e) => {
+                      setCustomAmountInput(e.target.value);
+                      setCustomAmountError('');
+                    }}
+                    className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Quick Fill Preset Chips */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] text-slate-400 font-medium">Quick fill:</span>
+                {[50, 100, 200, 500].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setCustomAmountInput(String(preset));
+                      setCustomAmountError('');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-200 border border-transparent text-slate-700 text-xs font-mono font-bold transition-all cursor-pointer"
+                  >
+                    ₹{preset}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label htmlFor="custom-visit-note" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Note <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="custom-visit-note"
+                  name="customAmountNote"
+                  type="text"
+                  maxLength={200}
+                  placeholder="e.g. Extra controller, cue tip, tournament entry..."
+                  value={customNoteInput}
+                  onChange={(e) => setCustomNoteInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition-all"
+                />
+              </div>
+
+              <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 space-y-1">
+                <p className="font-semibold">Added to Visit Bill:</p>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  This charge is added directly to the customer&apos;s current visit bill alongside tables and items, and any note appears underneath it on the receipt.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowCustomAmountModal(false)}
+                  disabled={customAmountSubmitting}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={customAmountSubmitting || !customAmountInput || parseFloat(customAmountInput) <= 0}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 active:scale-95 disabled:bg-slate-300 disabled:cursor-not-allowed shadow-2xs transition-all flex items-center gap-2 cursor-pointer"
+                >
+                  {customAmountSubmitting ? (
+                    <span>Adding...</span>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-amber-100" />
+                      <span>Add ₹{(parseFloat(customAmountInput || '0') || 0).toFixed(2)} to Visit</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT CUSTOMER DETAILS / DELETE MODAL */}
+      {editCustomerTarget && (
+        <EditCustomerModal
+          customer={editCustomerTarget}
+          onClose={() => setEditCustomerTarget(null)}
+          onSaved={async () => {
+            setEditCustomerTarget(null);
+            await loadCustomers(searchQuery.trim());
+            if (selectedPhone) {
+              await loadCustomerHistory(selectedPhone);
+            }
+          }}
+          onDeleted={async () => {
+            const wasViewingDeleted = selectedPhone === editCustomerTarget.phone;
+            setEditCustomerTarget(null);
+            await loadCustomers(searchQuery.trim());
+            if (wasViewingDeleted) {
+              setSelectedPhone(null);
+              setCustomerData(null);
+              router.push('/customers');
+            }
+          }}
+        />
       )}
     </div>
   );

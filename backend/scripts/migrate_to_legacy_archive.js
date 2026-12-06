@@ -156,44 +156,34 @@ async function migrateToLegacyArchive() {
       }
     }
 
-    // 2. Clean target tables safely
+    // 2. Clean target tables safely inside transaction for an exact production replica
     console.log('🧹 Preparing clean target database...');
-    // Clear legacy table data, visits, orders, table plays, and customers for clean rebuild
-    await target.query('TRUNCATE TABLE "LegacySession", "TablePlay", "Order", "Visit", "Payment", "CreditRecord", "Customer" CASCADE');
+    await target.query('BEGIN');
+    await target.query(
+      'TRUNCATE TABLE "LegacySession", "TablePlay", "Order", "Visit", "Payment", "CreditRecord", "TableBooking", "InventoryTransaction", "InventoryItem", "CustomerFeedback", "Customer", "MenuItem", "Table", "Staff" CASCADE'
+    );
 
-    // Make sure Staff, Tables, MenuItems are up to date
+    // Copy exact Staff, Tables, MenuItems from production Supabase
     for (const s of staff) {
       await target.query(
         `INSERT INTO "Staff" (id, username, "passwordHash", name, role)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (username) DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash", name = EXCLUDED.name, role = EXCLUDED.role`,
+         VALUES ($1, $2, $3, $4, $5)`,
         [s.id, s.username, s.passwordHash, s.name, s.role]
       );
     }
-    // Also ensure admin staff user exists
-    const bcrypt = require('bcryptjs');
-    const adminHash = await bcrypt.hash('admin123', 10);
-    await target.query(
-      `INSERT INTO "Staff" (id, username, "passwordHash", name, role)
-       VALUES (999, 'admin', $1, 'Admin', 'owner')
-       ON CONFLICT (username) DO NOTHING`,
-      [adminHash]
-    );
 
     for (const t of tables) {
       await target.query(
         `INSERT INTO "Table" (id, number, "gameType", status)
-         VALUES ($1, $2, $3, 'available')
-         ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, "gameType" = EXCLUDED."gameType", status = 'available'`,
-        [t.id, t.number, t.gameType]
+         VALUES ($1, $2, $3, $4)`,
+        [t.id, t.number, t.gameType, t.status || 'available']
       );
     }
 
     for (const m of menuItems) {
       await target.query(
         `INSERT INTO "MenuItem" (id, name, price, category)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, price = EXCLUDED.price, category = EXCLUDED.category`,
+         VALUES ($1, $2, $3, $4)`,
         [m.id, m.name, m.price, m.category]
       );
     }
@@ -364,7 +354,10 @@ async function migrateToLegacyArchive() {
       UPDATE "Customer" c
       SET
         "currentCreditDue" = cm.current_credit_due,
-        "lifetimeSpend" = cm.lifetime_spend,
+        "lifetimeSpend" = GREATEST(
+          cm.lifetime_spend,
+          GREATEST(0, cm.lifetime_paid - COALESCE(c."advanceBalance", 0)) + cm.current_credit_due
+        ),
         "lifetimePaid" = cm.lifetime_paid,
         "totalVisits" = cm.total_visits
       FROM customer_metrics cm
@@ -372,9 +365,14 @@ async function migrateToLegacyArchive() {
     `);
 
     // Reset sequences
+    await target.query(`SELECT setval('"Staff_id_seq"', COALESCE((SELECT MAX(id) FROM "Staff"), 1))`);
+    await target.query(`SELECT setval('"Table_id_seq"', COALESCE((SELECT MAX(id) FROM "Table"), 1))`);
+    await target.query(`SELECT setval('"MenuItem_id_seq"', COALESCE((SELECT MAX(id) FROM "MenuItem"), 1))`);
     await target.query(`SELECT setval('"Customer_id_seq"', COALESCE((SELECT MAX(id) FROM "Customer"), 1))`);
     await target.query(`SELECT setval('"CreditRecord_id_seq"', COALESCE((SELECT MAX(id) FROM "CreditRecord"), 1))`);
     await target.query(`SELECT setval('"Payment_id_seq"', COALESCE((SELECT MAX(id) FROM "Payment"), 1))`);
+
+    await target.query('COMMIT');
 
     // Verification check
     const totalDebtRes = await target.query(`SELECT SUM("currentCreditDue") as total_debt, COUNT(*) as debtors FROM "Customer" WHERE "currentCreditDue" > 0`);
@@ -389,6 +387,7 @@ async function migrateToLegacyArchive() {
     console.log('================================================================================\n');
 
   } catch (err) {
+    await target.query('ROLLBACK').catch(() => {});
     console.error('❌ Migration failed:', err);
     throw err;
   } finally {

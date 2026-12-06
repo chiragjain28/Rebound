@@ -11,6 +11,8 @@ import { QuickSaleModal } from '../../components/QuickSaleModal';
 import { RegisterCustomerModal } from '../../components/RegisterCustomerModal';
 import { AssignTableModal } from '../../components/AssignTableModal';
 import { AddOrderModal } from '../../components/AddOrderModal';
+import { CustomerAddTableModal } from '../../components/CustomerAddTableModal';
+import { VisitPaymentCloseModal } from '../../components/VisitPaymentCloseModal';
 import {
   Pencil,
   Trash2,
@@ -31,7 +33,12 @@ import {
   Phone,
   Activity,
   Layers,
-  CircleDot
+  CircleDot,
+  AlertCircle,
+  Plus,
+  CreditCard,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 interface ActivePlayInfo {
@@ -55,6 +62,51 @@ interface ActivePlayInfo {
   orders: any[];
 }
 
+interface ActiveTableSummary {
+  id: number;
+  stationName: string;
+  startTime: string;
+}
+
+interface ActiveVisitInfo {
+  id: string;
+  customerId: number;
+  customerName: string;
+  customerPhone: string;
+  advanceBalance: number;
+  previousCreditDue: number;
+  netTotal?: number;
+  startTime: string;
+  lastActivityAt: string;
+  lastActivityMs: number;
+  totalBill: number;
+  paidAmount: number;
+  balanceDue: number;
+  activeTables?: ActiveTableSummary[];
+  activeTablesCount: number;
+  tablesCount: number;
+  ordersCount: number;
+}
+
+function formatShortTime(isoDate: string): string {
+  if (!isoDate) return '';
+  return new Date(isoDate).toLocaleTimeString('en-IN', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+function formatRelativeActivity(isoDate: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
 export default function DashboardPage() {
   const { user, token, loading: authLoading } = useAuth();
   const router = useRouter();
@@ -62,7 +114,11 @@ export default function DashboardPage() {
   // Core component states
   const [tables, setTables] = useState<Table[]>([]);
   const [activePlays, setActivePlays] = useState<ActivePlayInfo[]>([]);
+  const [activeVisits, setActiveVisits] = useState<ActiveVisitInfo[]>([]);
+  const [allActiveVisits, setAllActiveVisits] = useState<ActiveVisitInfo[]>([]);
+  const [activeVisitsCount, setActiveVisitsCount] = useState<number>(0);
   const [bookings, setBookings] = useState<TableBooking[]>([]);
+  const activeVisitsScrollRef = useRef<HTMLDivElement>(null);
 
   // Group floor tables by Game Type so multiple tables (e.g. MidSnooker 1, MidSnooker 2)
   // appear neatly organized within a single unified Game Type card.
@@ -109,6 +165,9 @@ export default function DashboardPage() {
   const [showRegisterCustomer, setShowRegisterCustomer] = useState(false);
   const [selectedAssignTable, setSelectedAssignTable] = useState<Table | null>(null);
   const [orderVisitId, setOrderVisitId] = useState<string | null>(null);
+  const [tableTargetVisit, setTableTargetVisit] = useState<ActiveVisitInfo | null>(null);
+  const [payTargetVisit, setPayTargetVisit] = useState<ActiveVisitInfo | null>(null);
+  const [showAllActiveVisitsModal, setShowAllActiveVisitsModal] = useState(false);
   const [endingPlayId, setEndingPlayId] = useState<number | null>(null);
   const [editingTable, setEditingTable] = useState<Table | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -147,6 +206,7 @@ export default function DashboardPage() {
   }, [globalSearch]);
 
   const [loadingData, setLoadingData] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Purge any legacy browser session cache on mount
   useEffect(() => {
@@ -167,11 +227,16 @@ export default function DashboardPage() {
       setLoadingData(true);
       const dashboard = await api.get('/dashboard');
 
+      setLoadError(null);
       setTables(dashboard.tables || []);
       setActivePlays(dashboard.activePlays || []);
+      setActiveVisits(dashboard.activeVisits || []);
+      setAllActiveVisits(dashboard.allActiveVisits || dashboard.activeVisits || []);
+      setActiveVisitsCount(dashboard.activeVisitsCount ?? (dashboard.activeVisits?.length || 0));
       setBookings(dashboard.bookings || []);
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to load dashboard data:', e);
+      setLoadError(e?.message || 'Unable to connect to the server or database. Please check that backend and PostgreSQL are running.');
     } finally {
       setLoadingData(false);
     }
@@ -386,6 +451,8 @@ export default function DashboardPage() {
             <div className="relative flex items-center bg-slate-50 hover:bg-white focus-within:bg-white rounded-xl border border-slate-200 focus-within:border-slate-900 focus-within:ring-2 focus-within:ring-slate-900/10 px-3.5 py-2.5 gap-2.5 transition-all">
               <Search className="h-4 w-4 text-slate-400 shrink-0" />
               <input
+                id="dashboard-customer-search"
+                name="customerSearch"
                 ref={globalSearchRef}
                 type="text"
                 value={globalSearch}
@@ -475,6 +542,27 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* API / Database Error Banner */}
+        {loadError && (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 shadow-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-xs font-bold">Failed to load floor plan data</p>
+                <p className="text-xs text-rose-700 mt-0.5">{loadError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={fetchData}
+              className="px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 self-start sm:self-center cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
+
         {/* ========================================================================= */}
         {/* CURRENTLY PLAYING CARDS (POOL, SNOOKER, PS4)                              */}
         {/* ========================================================================= */}
@@ -496,7 +584,7 @@ export default function DashboardPage() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {activePlays.map((play) => {
                 const isPool = play.gameType === 'Pool';
                 const isSnooker = play.gameType === 'MidSnooker';
@@ -505,80 +593,80 @@ export default function DashboardPage() {
                 return (
                   <div
                     key={play.id}
-                    className="bg-white rounded-2xl border-2 border-blue-200/80 hover:border-blue-400 shadow-xs hover:shadow-md transition-all p-4 flex flex-col justify-between space-y-3"
+                    className="bg-white rounded-xl border border-blue-200/90 hover:border-blue-400 shadow-xs hover:shadow-md transition-all p-3 min-h-[190px] flex flex-col justify-between space-y-2"
                   >
                     <div>
                       {/* Top Bar: Station badge & live duration */}
-                      <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
-                        <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg border uppercase tracking-wider flex items-center gap-1.5 ${
+                      <div className="flex items-center justify-between gap-1.5 pb-2 border-b border-slate-100">
+                        <span className={`text-[9px] font-extrabold px-2 py-0.5 rounded-md border uppercase tracking-wider flex items-center gap-1.5 truncate ${
                           isSnooker
                             ? 'bg-purple-50 text-purple-800 border-purple-200'
                             : isPS4
                             ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                             : 'bg-blue-50 text-blue-800 border-blue-200'
                         }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                             isSnooker ? 'bg-purple-600' : isPS4 ? 'bg-indigo-600' : 'bg-blue-600'
                           }`} />
-                          {play.stationName}{isPS4 && (
-                            <span className="font-mono text-[9px] font-bold text-indigo-700 bg-white/80 px-1 py-0.2 rounded border border-indigo-200">
+                          <span className="truncate">{play.stationName}</span>{isPS4 && (
+                            <span className="font-mono text-[9px] font-bold text-indigo-700 bg-white/80 px-1 rounded border border-indigo-200 shrink-0">
                               {play.playerCount || 1}P
                             </span>
                           )}
                         </span>
 
-                        <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200">
+                        <div className="flex items-center gap-1 text-[11px] font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded-md border border-blue-200 shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse"></span>
                           <span>{play.durationStr}</span>
                         </div>
                       </div>
 
                       {/* Customer Info */}
-                      <div className="pt-2.5 flex items-start justify-between gap-2">
-                        <div>
+                      <div className="pt-2 flex items-start justify-between gap-1.5 min-w-0">
+                        <div className="min-w-0 flex-1">
                           <h3 
                             onClick={() => router.push(`/customers?phone=${encodeURIComponent(play.customerPhone || play.customerName)}`)}
-                            className="font-extrabold text-sm text-slate-900 hover:text-blue-600 cursor-pointer flex items-center gap-1.5 font-display"
+                            className="font-extrabold text-xs text-slate-900 hover:text-blue-600 cursor-pointer flex items-center gap-1 font-display truncate"
                           >
-                            <User className="h-3.5 w-3.5 text-slate-400" />
-                            <span>{play.customerName}</span>
+                            <User className="h-3 w-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{play.customerName}</span>
                           </h3>
                           {play.customerPhone && (
-                            <p className="text-[11px] text-slate-400 font-mono pl-5">
+                            <p className="text-[10px] text-slate-400 font-mono pl-4 truncate">
                               {play.customerPhone}
                             </p>
                           )}
                         </div>
 
                         {play.currentCreditDue > 0 && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-mono">
-                            Outstanding Due: ₹{play.currentCreditDue}
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono shrink-0 whitespace-nowrap">
+                            Due: ₹{play.currentCreditDue}
                           </span>
                         )}
                       </div>
 
                       {/* Running charges preview */}
-                      <div className="mt-3 p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
-                        <span className="text-slate-500 font-medium">Running Table Bill:</span>
-                        <span className="font-extrabold text-slate-900 font-mono">
-                          ₹{play.runningCost.toFixed(0)} <span className="text-[10px] text-slate-400 font-normal">(@ ₹{play.ratePerHour}/hr)</span>
+                      <div className="mt-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between gap-1 text-[11px]">
+                        <span className="text-slate-500 font-medium truncate">Running Table Bill:</span>
+                        <span className="font-extrabold text-slate-900 font-mono whitespace-nowrap">
+                          ₹{play.runningCost.toFixed(0)} <span className="text-[9px] text-slate-400 font-normal">(@ ₹{play.ratePerHour}/hr)</span>
                         </span>
                       </div>
 
                       {/* Cafe items count if ordered */}
                       {play.ordersCount > 0 && (
-                        <p className="mt-1.5 text-[11px] text-slate-600 font-medium flex items-center gap-1 px-1">
-                          <Coffee className="w-3 h-3 text-slate-400" />
+                        <p className="mt-1 text-[10px] text-slate-600 font-medium flex items-center gap-1 px-0.5">
+                          <Coffee className="w-2.5 h-2.5 text-slate-400 shrink-0" />
                           <span>{play.ordersCount} cafe items attached</span>
                         </p>
                       )}
                     </div>
 
                     {/* Action buttons */}
-                    <div className="pt-3 border-t border-slate-100 flex items-center gap-1.5">
+                    <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5">
                       <button
                         onClick={() => setOrderVisitId(play.visitId)}
-                        className="flex-1 py-1.5 px-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                        className="flex-1 py-1 px-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                         title="Add cafe drinks or snacks"
                       >
                         <Coffee className="w-3 h-3 text-slate-500" />
@@ -587,7 +675,7 @@ export default function DashboardPage() {
 
                       <button
                         onClick={() => router.push(`/customers?phone=${encodeURIComponent(play.customerPhone || play.customerName)}`)}
-                        className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors flex items-center justify-center cursor-pointer"
+                        className="py-1 px-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-colors flex items-center justify-center cursor-pointer"
                         title="Open customer detailed account"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -596,10 +684,224 @@ export default function DashboardPage() {
                       <button
                         onClick={() => handleEndTablePlay(play)}
                         disabled={endingPlayId === play.id}
-                        className="flex-1 py-1.5 px-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                        className="flex-1 py-1 px-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <StopCircle className="w-3 h-3 text-rose-400" />
                         <span>{endingPlayId === play.id ? 'Finishing...' : 'End Game'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* ========================================================================= */}
+        {/* ACTIVE VISITS — TOP 5 MOST RECENTLY ACTIVE CUSTOMERS + TOTAL COUNT        */}
+        {/* ========================================================================= */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm font-bold text-slate-900 font-display uppercase tracking-wide flex items-center gap-2">
+                <User className="w-4 h-4 text-emerald-600" />
+                <span>Active Visits</span>
+              </h2>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                {activeVisitsCount} Active {activeVisitsCount === 1 ? 'Customer' : 'Customers'}
+              </span>
+              {activeVisitsCount > 5 && (
+                <span className="text-[11px] text-slate-400 font-medium">
+                  Showing 5 most recent
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {activeVisits.length > 4 && (
+                <div className="hidden lg:flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => activeVisitsScrollRef.current?.scrollBy({ left: -315, behavior: 'smooth' })}
+                    className="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer transition-colors"
+                    title="Scroll left"
+                    aria-label="Scroll active visits left"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => activeVisitsScrollRef.current?.scrollBy({ left: 315, behavior: 'smooth' })}
+                    className="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer transition-colors"
+                    title="Scroll right"
+                    aria-label="Scroll active visits right"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {activeVisitsCount > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllActiveVisitsModal(true)}
+                  className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <span>View all {activeVisitsCount}</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {activeVisits.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 text-xs text-slate-400 flex items-center justify-between">
+              <span>No active customer visits in the cafe right now.</span>
+              <span className="text-[11px] font-mono text-slate-400">Assign a table or search customer to begin</span>
+            </div>
+          ) : (
+            <div
+              ref={activeVisitsScrollRef}
+              className="flex items-stretch gap-3 overflow-x-auto scroll-smooth pb-2"
+            >
+              {activeVisits.map((visit) => {
+                const profileHref = `/customers?phone=${encodeURIComponent(visit.customerPhone || String(visit.customerId))}`;
+                const runningTables = visit.activeTables || [];
+                const isTableRunning = runningTables.length > 0 || visit.activeTablesCount > 0;
+                const netTotal = typeof visit.netTotal === 'number'
+                  ? visit.netTotal
+                  : Math.round((Math.max(0, visit.balanceDue - (visit.advanceBalance || 0)) + (visit.previousCreditDue || 0)) * 100) / 100;
+
+                return (
+                  <div
+                    key={visit.id}
+                    className={`shrink-0 ${
+                      activeVisits.length > 1 ? 'w-[88%]' : 'w-full'
+                    } sm:w-[calc((100%-12px)/2)] lg:w-[calc((100%-36px)/4)] bg-white rounded-xl border border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-md p-3 min-h-[190px] flex flex-col justify-between gap-2 transition-all`}
+                  >
+                    {/* Customer Name, Visit Start Time & Running Table Indicator */}
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => router.push(profileHref)}
+                        className="text-left min-w-0 flex-1 group cursor-pointer"
+                        title={`Open ${visit.customerName} profile`}
+                      >
+                        <p className="text-xs font-extrabold text-slate-900 group-hover:text-blue-600 truncate font-display transition-colors">
+                          {visit.customerName}
+                        </p>
+                        <p className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
+                          Started {formatShortTime(visit.startTime)}
+                          {visit.ordersCount > 0 ? ` • ${visit.ordersCount} ${visit.ordersCount === 1 ? 'item' : 'items'}` : ''}
+                        </p>
+                      </button>
+
+                      {isTableRunning && (
+                        <div
+                          className="relative group/table shrink-0"
+                          title={
+                            runningTables.length > 0
+                              ? runningTables
+                                  .map((t) => `${t.stationName} (${formatShortTime(t.startTime)})`)
+                                  .join(' | ')
+                              : `${visit.activeTablesCount} table running`
+                          }
+                        >
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-bold cursor-default">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                            <span>{runningTables.length > 1 ? `${runningTables.length} Live` : 'Live'}</span>
+                          </span>
+
+                          {runningTables.length > 0 && (
+                            <div className="hidden group-hover/table:block absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl bg-slate-900 text-white p-2.5 shadow-xl border border-slate-700 pointer-events-none">
+                              <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5">
+                                Running {runningTables.length === 1 ? 'Table' : 'Tables'}
+                              </p>
+                              <div className="space-y-1.5">
+                                {runningTables.map((t) => (
+                                  <div key={t.id} className="flex items-start justify-between gap-2 text-[11px]">
+                                    <span className="font-semibold text-white flex items-center gap-1.5 min-w-0">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                                      <span className="truncate">{t.stationName}</span>
+                                    </span>
+                                    <span className="font-mono text-[10px] text-slate-300 shrink-0 whitespace-nowrap">
+                                      {formatShortTime(t.startTime)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Visit Total, Outstanding, Net Total Breakdown */}
+                    <button
+                      type="button"
+                      onClick={() => router.push(profileHref)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200/80 flex flex-col gap-0.5 text-left cursor-pointer transition-colors"
+                      title="View full visit bill"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-500 font-medium truncate">
+                          Visit total
+                          {visit.paidAmount > 0 && (
+                            <span className="text-[9px] text-emerald-700 font-mono ml-1">
+                              (-₹{visit.paidAmount.toFixed(0)})
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono font-semibold text-slate-800 shrink-0">
+                          ₹{visit.totalBill.toFixed(0)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-500 font-medium truncate">Outstanding</span>
+                        <span className={`font-mono font-semibold shrink-0 ${visit.previousCreditDue > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+                          ₹{visit.previousCreditDue.toFixed(0)}
+                        </span>
+                      </div>
+
+                      <div className="pt-0.5 mt-0.5 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-slate-700">Net Total</span>
+                        <span className="font-mono font-bold text-slate-900 shrink-0">
+                          ₹{netTotal.toFixed(0)}
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* Compact Action Buttons: Add Item, Add Table, Pay */}
+                    <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setOrderVisitId(visit.id)}
+                        className="py-1 px-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-[11px] font-bold flex items-center justify-center gap-0.5 cursor-pointer transition-colors whitespace-nowrap"
+                        title="Add cafe items to this visit"
+                      >
+                        <Plus className="w-3 h-3 shrink-0" />
+                        <span>Item</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setTableTargetVisit(visit)}
+                        className="py-1 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold flex items-center justify-center gap-0.5 cursor-pointer transition-colors whitespace-nowrap"
+                        title="Assign a table to this visit"
+                      >
+                        <Plus className="w-3 h-3 shrink-0" />
+                        <span>Table</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPayTargetVisit(visit)}
+                        className="py-1 px-2 rounded-lg bg-slate-900 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                        title="Settle & close visit"
+                      >
+                        <CreditCard className="w-3 h-3 shrink-0" />
+                        <span>Pay</span>
                       </button>
                     </div>
                   </div>
@@ -633,9 +935,13 @@ export default function DashboardPage() {
           {gameGroups.length === 0 ? (
             <div className="bg-slate-50 rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">
               <Layers className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="font-semibold text-slate-700">No floor stations created yet</p>
+              <p className="font-semibold text-slate-700">
+                {loadError ? 'Floor stations unavailable while server connection is down' : 'No floor stations created yet'}
+              </p>
               <p className="text-slate-400 text-[11px] mt-0.5">
-                Use the &apos;+ Add Table&apos; button in the navigation bar to configure lounge stations.
+                {loadError
+                  ? 'Fix the server/database connection above and click Retry.'
+                  : "Use the '+ Add Table' button in the navigation bar to configure lounge stations."}
               </p>
             </div>
           ) : (
@@ -985,6 +1291,137 @@ export default function DashboardPage() {
             fetchData();
           }}
         />
+      )}
+
+      {tableTargetVisit && (
+        <CustomerAddTableModal
+          customer={{
+            id: tableTargetVisit.customerId,
+            name: tableTargetVisit.customerName,
+            phone: tableTargetVisit.customerPhone
+          }}
+          tables={tables}
+          onClose={() => setTableTargetVisit(null)}
+          onSuccess={() => {
+            setTableTargetVisit(null);
+            fetchData();
+          }}
+        />
+      )}
+
+      {payTargetVisit && (
+        <VisitPaymentCloseModal
+          visitId={payTargetVisit.id}
+          customerName={payTargetVisit.customerName}
+          customerId={payTargetVisit.customerId}
+          customerPhone={payTargetVisit.customerPhone}
+          visitTotal={payTargetVisit.balanceDue}
+          previousCreditDue={payTargetVisit.previousCreditDue}
+          advanceBalance={payTargetVisit.advanceBalance}
+          onClose={() => setPayTargetVisit(null)}
+          onSuccess={() => {
+            setPayTargetVisit(null);
+            fetchData();
+          }}
+        />
+      )}
+
+      {showAllActiveVisitsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 bg-slate-50/70">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 font-display">
+                  All Active Visits ({activeVisitsCount})
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sorted by most recent activity in the lounge
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllActiveVisitsModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto space-y-2">
+              {allActiveVisits.map((visit, idx) => (
+                <div
+                  key={visit.id}
+                  className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllActiveVisitsModal(false);
+                      router.push(`/customers?phone=${encodeURIComponent(visit.customerPhone || String(visit.customerId))}`);
+                    }}
+                    className="text-left min-w-0 flex-1 cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] font-mono font-bold text-slate-400">#{idx + 1}</span>
+                      <span className="text-xs font-extrabold text-slate-900 group-hover:text-blue-600 truncate">
+                        {visit.customerName}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        • Started {formatShortTime(visit.startTime)}
+                      </span>
+                      {(visit.activeTables && visit.activeTables.length > 0) && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-bold"
+                          title={visit.activeTables.map((t) => `${t.stationName} (${formatShortTime(t.startTime)})`).join(' | ')}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          <span>{visit.activeTables.map((t) => t.stationName).join(', ')}</span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                      Visit: <strong className="text-slate-800">₹{visit.totalBill.toFixed(0)}</strong>
+                      {' • '}Outstanding: <strong className={visit.previousCreditDue > 0 ? 'text-rose-700' : 'text-slate-700'}>₹{visit.previousCreditDue.toFixed(0)}</strong>
+                      {' • '}Net: <strong className="text-slate-900">₹{(typeof visit.netTotal === 'number' ? visit.netTotal : Math.max(0, visit.balanceDue - (visit.advanceBalance || 0)) + visit.previousCreditDue).toFixed(0)}</strong>
+                      {visit.ordersCount > 0 ? ` • ${visit.ordersCount} items` : ''}
+                    </p>
+                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAllActiveVisitsModal(false);
+                        setOrderVisitId(visit.id);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold cursor-pointer"
+                    >
+                      + Item
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAllActiveVisitsModal(false);
+                        setTableTargetVisit(visit);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold cursor-pointer"
+                    >
+                      + Table
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAllActiveVisitsModal(false);
+                        setPayTargetVisit(visit);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Pay
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

@@ -203,6 +203,11 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
           balanceDue: { increment: finalCost }
         }
       });
+    } else {
+      await prisma.visit.update({
+        where: { id: visit.id },
+        data: { updatedAt: new Date() }
+      });
     }
 
     broadcast({ type: 'TABLE_UPDATE', table: updatedTable });

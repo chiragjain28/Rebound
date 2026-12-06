@@ -13,6 +13,8 @@ interface VisitPaymentCloseModalProps {
   previousCreditDue?: number;
   advanceBalance?: number;
   initialMode?: 'all' | 'visit' | 'full' | 'partial';
+  isClosedVisit?: boolean;
+  isUnsettledWalkin?: boolean;
   onClose: () => void;
   onSuccess: () => void;
   onOpenRegisterWalkin?: () => void;
@@ -27,14 +29,17 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
   previousCreditDue = 0,
   advanceBalance = 0,
   initialMode = 'visit',
+  isClosedVisit = false,
+  isUnsettledWalkin = false,
   onClose,
   onSuccess,
   onOpenRegisterWalkin,
 }) => {
+  const effectiveAdvance = isClosedVisit ? 0 : (advanceBalance || 0);
   const creditDue = Math.max(0, previousCreditDue || 0);
   const hasCredit = creditDue > 0;
-  const isWalletCoveringVisit = advanceBalance > 0 && advanceBalance >= visitTotal;
-  const effectiveVisitDue = isWalletCoveringVisit ? 0 : Math.max(0, Math.round((visitTotal - advanceBalance) * 100) / 100);
+  const isWalletCoveringVisit = effectiveAdvance > 0 && effectiveAdvance >= visitTotal;
+  const effectiveVisitDue = isWalletCoveringVisit ? 0 : Math.max(0, Math.round((visitTotal - effectiveAdvance) * 100) / 100);
   const grandTotal = Math.round((effectiveVisitDue + creditDue) * 100) / 100;
 
   // Normalized mode
@@ -93,6 +98,40 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (isClosedVisit) {
+      if (isNaN(numAmount) || numAmount <= 0) {
+        setError('Please enter a valid payment amount greater than 0.');
+        return;
+      }
+      try {
+        setLoading(true);
+        if (isUnsettledWalkin) {
+          await api.post(`/visits/${visitId}/settle-unsettled`, {
+            paymentAmount: Math.min(numAmount, effectiveVisitDue),
+            paymentMethod
+          });
+        } else {
+          const amountToSubmit = surplusAmount > 0 && surplusAction === 'refund'
+            ? effectiveVisitDue
+            : numAmount;
+          await api.post('/payments', {
+            customerId,
+            targetVisitId: visitId,
+            amount: amountToSubmit,
+            method: paymentMethod,
+            type: 'credit_settlement',
+            surplusAction: surplusAmount > 0 ? surplusAction : undefined
+          });
+        }
+        onSuccess();
+      } catch (err: any) {
+        setError(err.message || 'Failed to record balance settlement.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
 
     if (mode === 'partial') {
       if (isNaN(numAmount) || numAmount < 0) {
@@ -153,7 +192,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
         <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100">
           <div>
             <h2 className="text-base font-bold text-slate-900 font-display">
-              Settle &amp; Close Visit
+              {isClosedVisit ? 'Settle Remaining Balance' : 'Settle & Close Visit'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {customerName}
@@ -177,16 +216,16 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
           )}
 
           {/* Pre-paid Wallet Deposit Banner */}
-          {advanceBalance > 0 && (
+          {effectiveAdvance > 0 && (
             <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between animate-in fade-in">
               <div className="flex items-center gap-2">
                 <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
                 <div>
-                  <span className="font-bold">₹{advanceBalance.toFixed(2)} Pre-paid Wallet Deposit</span>
+                  <span className="font-bold">₹{effectiveAdvance.toFixed(2)} Pre-paid Wallet Deposit</span>
                   <span className="text-[11px] text-emerald-700 block">
                     {isWalletCoveringVisit
                       ? `Visit bill (₹${visitTotal.toFixed(2)}) is fully covered by wallet deposit on close.`
-                      : `₹${Math.min(visitTotal, advanceBalance).toFixed(2)} automatically auto-deducts on close.`}
+                      : `₹${Math.min(visitTotal, effectiveAdvance).toFixed(2)} auto-deducts on close.`}
                   </span>
                 </div>
               </div>
@@ -222,7 +261,7 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {hasCredit ? `Visit Only (₹${effectiveVisitDue.toFixed(2)})` : advanceBalance > 0 ? `Pay Remaining (₹${effectiveVisitDue.toFixed(2)})` : `Full (₹${effectiveVisitDue.toFixed(2)})`}
+                {hasCredit ? `Visit Only (₹${effectiveVisitDue.toFixed(2)})` : effectiveAdvance > 0 ? `Pay Remaining (₹${effectiveVisitDue.toFixed(2)})` : `Full (₹${effectiveVisitDue.toFixed(2)})`}
               </button>
             )}
 
@@ -272,18 +311,18 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
           {mode === 'visit' && (
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2">
               <div className="flex justify-between items-center text-xs text-slate-600 font-mono">
-                <span>Total Visit Bill:</span>
+                <span>{isClosedVisit ? 'Remaining Visit Balance:' : 'Total Visit Bill:'}</span>
                 <span className="font-bold text-slate-900">₹{visitTotal.toFixed(2)}</span>
               </div>
-              {advanceBalance > 0 && (
+              {effectiveAdvance > 0 && (
                 <div className="flex justify-between items-center text-xs text-emerald-700 font-mono">
                   <span>Pre-paid Wallet (Auto-deducted):</span>
-                  <span className="font-bold text-emerald-700">-₹{Math.min(visitTotal, advanceBalance).toFixed(2)}</span>
+                  <span className="font-bold text-emerald-700">-₹{Math.min(visitTotal, effectiveAdvance).toFixed(2)}</span>
                 </div>
               )}
               <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-mono">
-                  {advanceBalance > 0 ? "Remaining Balance to Collect" : "Visit Bill Due"}
+                  {isClosedVisit ? 'Balance Due' : (effectiveAdvance > 0 ? "Remaining Balance to Collect" : "Visit Bill Due")}
                 </span>
                 <span className="text-2xl font-black font-mono text-slate-900">
                   ₹{effectiveVisitDue.toFixed(2)}
@@ -310,6 +349,8 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
                     ₹
                   </span>
                   <input
+                    id="visit-payment-amount"
+                    name="paymentAmount"
                     type="number"
                     step="any"
                     min="0"
@@ -500,10 +541,10 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
 
             <button
               type="submit"
-              disabled={loading || (isWalkIn && remainingVisitBalance > 0)}
-              title={isWalkIn && remainingVisitBalance > 0 ? 'Credit is locked for unregistered walk-in customers' : ''}
+              disabled={loading || (isWalkIn && remainingVisitBalance > 0 && !isClosedVisit) || (isClosedVisit && numAmount <= 0)}
+              title={isWalkIn && remainingVisitBalance > 0 && !isClosedVisit ? 'Credit is locked for unregistered walk-in customers' : ''}
               className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-2xs transition-all flex items-center gap-2 ${
-                isWalkIn && remainingVisitBalance > 0
+                (isWalkIn && remainingVisitBalance > 0 && !isClosedVisit) || (isClosedVisit && numAmount <= 0)
                   ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
                   : 'bg-slate-900 hover:bg-slate-800 active:scale-95 cursor-pointer'
               }`}
@@ -531,13 +572,21 @@ export const VisitPaymentCloseModal: React.FC<VisitPaymentCloseModalProps> = ({
               ) : mode === 'visit' ? (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>{advanceBalance > 0 ? `Collect ₹${effectiveVisitDue.toFixed(2)} & Close` : `Confirm Visit Payment (₹${effectiveVisitDue.toFixed(2)})`}</span>
+                  <span>
+                    {isClosedVisit
+                      ? `Confirm Balance Settlement (₹${effectiveVisitDue.toFixed(2)})`
+                      : effectiveAdvance > 0
+                      ? `Collect ₹${effectiveVisitDue.toFixed(2)} & Close`
+                      : `Confirm Visit Payment (₹${effectiveVisitDue.toFixed(2)})`}
+                  </span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                   <span>
-                    {numAmount > 0
+                    {isClosedVisit
+                      ? `Pay ₹${numAmount.toFixed(2)} Towards Balance`
+                      : numAmount > 0
                       ? `Pay ₹${numAmount.toFixed(2)} & Close`
                       : effectiveVisitDue > 0
                       ? `Charge ₹${effectiveVisitDue.toFixed(2)} to Account & Close`

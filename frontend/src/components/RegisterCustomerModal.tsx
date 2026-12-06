@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '../lib/api';
+import { parsePhoneInput } from '../lib/phone';
 import { 
   X, 
   UserPlus, 
@@ -54,16 +55,9 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
   const nameContainerRef = useRef<HTMLDivElement | null>(null);
   const phoneContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Normalize phone (strip non-digits, and if 11 digits with leading 0 or 12 digits with leading 91, extract 10 digits)
-  const rawDigits = phone.trim().replace(/\D/g, '');
-  let cleanPhone = rawDigits;
-  if (rawDigits.length === 11 && rawDigits.startsWith('0')) {
-    cleanPhone = rawDigits.slice(1);
-  } else if (rawDigits.length === 12 && rawDigits.startsWith('91')) {
-    cleanPhone = rawDigits.slice(2);
-  } else if (rawDigits.length > 10) {
-    cleanPhone = rawDigits.slice(-10);
-  }
+  // Normalize & validate phone without silently dropping digits on invalid lengths
+  const phoneCheck = parsePhoneInput(phone);
+  const cleanPhone = phoneCheck.cleanPhone;
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -185,7 +179,7 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
   };
 
   const isDuplicatePhone = Boolean(exactPhoneMatch);
-  const isFormValid = firstName.trim().length > 0 && cleanPhone.length === 10 && !isDuplicatePhone;
+  const isFormValid = firstName.trim().length > 0 && phoneCheck.isValid && !isDuplicatePhone;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,8 +193,8 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
       return;
     }
 
-    if (cleanPhone.length !== 10) {
-      setError(`Mobile phone number must be 10 digits (currently ${cleanPhone.length} digits)`);
+    if (!phoneCheck.isValid) {
+      setError(phoneCheck.error || `Mobile phone number must be 10 digits (currently ${phoneCheck.digitsCount} digits)`);
       return;
     }
 
@@ -279,6 +273,8 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
                 <div className="relative">
                   <User className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
+                    id="register-customer-first-name"
+                    name="firstName"
                     type="text"
                     autoFocus
                     required
@@ -303,6 +299,8 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
                   Last Name <span className="text-slate-400 text-[10px] normal-case">(optional)</span>
                 </label>
                 <input
+                  id="register-customer-last-name"
+                  name="lastName"
                   type="text"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
@@ -369,16 +367,30 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
               <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Mobile Phone Number <span className="text-rose-500">*</span>
               </label>
-              <span className={`text-[10px] font-mono font-medium ${cleanPhone.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                {cleanPhone.length === 10 ? '✓ 10 digits' : `${cleanPhone.length}/10 digits`}
+              <span className={`text-[10px] font-mono font-medium ${
+                phoneCheck.isValid
+                  ? 'text-emerald-600 font-bold'
+                  : (phoneCheck.hasInvalidChars || phoneCheck.digitsCount > 10)
+                  ? 'text-rose-600 font-bold'
+                  : 'text-slate-400'
+              }`}>
+                {phoneCheck.isValid
+                  ? '✓ 10 digits'
+                  : phoneCheck.hasInvalidChars
+                  ? 'Digits only (0-9)'
+                  : phoneCheck.digitsCount > 10
+                  ? `${phoneCheck.digitsCount}/10 digits (too many)`
+                  : `${phoneCheck.digitsCount}/10 digits`}
               </span>
             </div>
             <div className="relative">
               <Phone className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
+                id="register-customer-phone"
+                name="phone"
                 type="tel"
                 required
-                maxLength={14}
+                maxLength={15}
                 value={phone}
                 onChange={(e) => {
                   setPhone(e.target.value);

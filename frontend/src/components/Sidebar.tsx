@@ -12,7 +12,6 @@ import {
   CreditCard,
   BarChart3,
   SlidersHorizontal,
-  BookOpen,
   Boxes,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,7 +21,6 @@ import {
 } from 'lucide-react';
 import { AddItemsModal } from './AddItemsModal';
 import { AddTablesModal } from './AddTablesModal';
-import { CustomerManagerModal } from './CustomerManagerModal';
 import { QuickSaleModal } from './QuickSaleModal';
 import { ReviewQrModal } from './ReviewQrModal';
 
@@ -38,7 +36,6 @@ export const Sidebar: React.FC = () => {
 
   const [showAddItems, setShowAddItems] = useState(false);
   const [showAddTables, setShowAddTables] = useState(false);
-  const [showCustomers, setShowCustomers] = useState(false);
   const [showQuickSale, setShowQuickSale] = useState(false);
   const [showReviewQr, setShowReviewQr] = useState(false);
 
@@ -71,6 +68,8 @@ export const Sidebar: React.FC = () => {
     });
   };
 
+  const isAdmin = Boolean(user && ['owner', 'admin'].includes((user.role || '').toLowerCase()));
+
   const navLinks = [
     {
       label: 'Floor Plan',
@@ -90,12 +89,16 @@ export const Sidebar: React.FC = () => {
       Icon: CreditCard,
       isActive: (pathname?.startsWith('/credits') || pathname?.startsWith('/ledger')) ?? false,
     },
-    {
-      label: 'Business Analytics',
-      href: '/analytics',
-      Icon: BarChart3,
-      isActive: pathname?.startsWith('/analytics') ?? false,
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'Business Analytics',
+            href: '/analytics',
+            Icon: BarChart3,
+            isActive: pathname?.startsWith('/analytics') ?? false,
+          },
+        ]
+      : []),
     {
       label: 'Inventory',
       href: '/inventory',
@@ -120,15 +123,6 @@ export const Sidebar: React.FC = () => {
       isActive: false,
       onClick: () => {
         setShowAddTables(true);
-        setMobileOpen(false);
-      },
-    },
-    {
-      label: 'Customer Quick View',
-      Icon: BookOpen,
-      isActive: false,
-      onClick: () => {
-        setShowCustomers(true);
         setMobileOpen(false);
       },
     },
@@ -306,7 +300,7 @@ export const Sidebar: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 font-mono leading-tight">
-                  Staff Operator
+                  {isAdmin ? 'Admin Access' : 'Staff Access'}
                 </p>
                 <p className="text-xs font-bold text-slate-900 truncate">
                   {user.name}
@@ -417,12 +411,6 @@ export const Sidebar: React.FC = () => {
             setShowAddTables(false);
             window.location.reload();
           }}
-        />
-      )}
-
-      {showCustomers && (
-        <CustomerManagerModal
-          onClose={() => setShowCustomers(false)}
         />
       )}
 

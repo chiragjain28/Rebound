@@ -2,6 +2,7 @@ import { prisma } from '../index';
 import { broadcast } from '../websocket';
 import { getPlayHourlyRate } from '../utils/pricing';
 import { reconcileCustomerWallet } from './walletReconciliation.service';
+import { recalculateCustomerStats } from '../utils/customerStats';
 
 // Game hourly rates (₹ per hour)
 const GAME_RATES: Record<string, number> = {
@@ -191,29 +192,9 @@ export async function runNightlyAutoClose(
         }
       });
 
-      // 5. Update Customer's Live currentCreditDue & Lifetime totals
-      const customerStats = await prisma.$queryRaw<any[]>`
-        SELECT
-          COALESCE(SUM(cr.amount - cr."settledAmount"), 0) as current_credit_due,
-          COALESCE((SELECT SUM("visitTotal") FROM "Visit" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_spend,
-          COALESCE((SELECT SUM(amount) FROM "Payment" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_paid
-        FROM "CreditRecord" cr
-        WHERE cr."customerId" = ${visit.customerId} AND cr.status = 'unpaid'
-      `;
-
-      if (customerStats && customerStats.length > 0) {
-        await prisma.customer.update({
-          where: { id: visit.customerId },
-          data: {
-            currentCreditDue: Number(customerStats[0].current_credit_due) || 0,
-            lifetimeSpend: Number(customerStats[0].lifetime_spend) || 0,
-            lifetimePaid: Number(customerStats[0].lifetime_paid) || 0
-          }
-        });
-      }
-
-      // Reconcile wallet and credit records
+      // 5. Reconcile wallet and update Customer's live currentCreditDue & lifetime totals canonically
       await reconcileCustomerWallet(visit.customerId);
+      await recalculateCustomerStats(visit.customerId);
 
       broadcast({ type: 'VISIT_AUTO_CLOSED', visitId: visit.id, customerId: visit.customerId, remainingUnpaid });
 

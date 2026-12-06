@@ -1,4 +1,5 @@
 import { prisma } from '../index';
+import { syncVisitBalanceFromCredits } from '../utils/customerStats';
 
 export interface ReconciliationResult {
   settledAmount: number;
@@ -88,11 +89,11 @@ export async function reconcileCustomerWallet(
         }
       });
 
-      // Record credit settlement payment
+      // Record credit settlement payment (visitId: null so it is not misattributed to the debt origin visit's checkout)
       await tx.payment.create({
         data: {
           customerId: customer.id,
-          visitId: cr.visitId || null,
+          visitId: null,
           amount: toSettle,
           method: 'Advance Deposit Transfer',
           type: 'credit_settlement'
@@ -101,6 +102,10 @@ export async function reconcileCustomerWallet(
 
       availableWallet = Math.max(0, Math.round((availableWallet - toSettle) * 100) / 100);
       totalSettled = Math.round((totalSettled + toSettle) * 100) / 100;
+
+      if (cr.visitId) {
+        await syncVisitBalanceFromCredits(tx, cr.visitId);
+      }
     }
 
     const remainingDebt = Math.max(0, Math.round((totalUnpaidDue - totalSettled) * 100) / 100);
@@ -134,7 +139,8 @@ export async function applyAdvanceTowardsDebt(
   customerId: number,
   incomingAdvance: number,
   method: string = 'Cash',
-  client?: any
+  client?: any,
+  collectingVisitId: string | null = null
 ): Promise<{ settledDebt: number; remainingAdvance: number }> {
   const db = client || prisma;
   const numAdvance = Math.max(0, Math.round(incomingAdvance * 100) / 100);
@@ -181,7 +187,7 @@ export async function applyAdvanceTowardsDebt(
     await db.payment.create({
       data: {
         customerId,
-        visitId: cr.visitId || null,
+        visitId: collectingVisitId,
         amount: toSettle,
         method: method || 'Cash',
         type: 'credit_settlement'
@@ -190,6 +196,10 @@ export async function applyAdvanceTowardsDebt(
 
     fundsLeft = Math.max(0, Math.round((fundsLeft - toSettle) * 100) / 100);
     settledDebt = Math.round((settledDebt + toSettle) * 100) / 100;
+
+    if (cr.visitId) {
+      await syncVisitBalanceFromCredits(db, cr.visitId);
+    }
   }
 
   // Recalculate remaining total debt on customer record

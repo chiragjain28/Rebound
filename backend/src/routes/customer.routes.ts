@@ -4,6 +4,8 @@ import { authenticateToken } from '../middleware/auth';
 import { getPlayHourlyRate } from '../utils/pricing';
 import { broadcast } from '../websocket';
 import { reconcileCustomerWallet, applyAdvanceTowardsDebt } from '../services/walletReconciliation.service';
+import { computeRealLifetimePaid, recalculateCustomerStats } from '../utils/customerStats';
+import { normalizeIndianPhone } from '../utils/phone';
 
 const router = Router();
 
@@ -306,6 +308,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         menuCost: v.itemsTotal,
         itemsTotal: v.itemsTotal,
         customAmount: v.customAmount,
+        customAmountNote: v.customAmountNote || null,
         paidAmount: vTotalPaid,
         visitPaid: vPaid,
         creditSettledAmount: vExtraOldDebtSettled,
@@ -450,8 +453,487 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
 
     const timeline = Array.from(daysMap.values()).sort((a, b) => b.date.localeCompare(a.date));
 
-    const totalLifetimeSpend = Math.round((totalLifetimeBill + legacySpend) * 100) / 100;
-    const totalLifetimePayment = Math.round((totalLifetimePaid + legacyPaid) * 100) / 100;
+    // =========================================================================
+    // UNIFIED PASSBOOK LEDGER (Every Bill, Every Payment, + Single Old Outstandings Row)
+    // =========================================================================
+    const legacyCutoffAgg = await prisma.legacySession.aggregate({
+      _max: { startTime: true, endTime: true }
+    });
+    const maxLegacyArchiveMs = Math.max(
+      legacyCutoffAgg._max.startTime ? new Date(legacyCutoffAgg._max.startTime).getTime() : 0,
+      legacyCutoffAgg._max.endTime ? new Date(legacyCutoffAgg._max.endTime).getTime() : 0
+    );
+    const DEFAULT_LEGACY_CUTOVER_MS = new Date('2026-12-05T19:00:00.000Z').getTime();
+    const LEGACY_CUTOVER_MS = maxLegacyArchiveMs > 0
+      ? Math.max(maxLegacyArchiveMs + 60_000, DEFAULT_LEGACY_CUTOVER_MS)
+      : DEFAULT_LEGACY_CUTOVER_MS;
+    const earliestVisitMs = visits.length > 0
+      ? Math.min(...visits.map(v => new Date(v.startTime).getTime()))
+      : LEGACY_CUTOVER_MS;
+    const cutoverMs = Math.min(LEGACY_CUTOVER_MS, earliestVisitMs);
+
+    const allCustomerPayments = await prisma.payment.findMany({
+      where: { customerId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+    });
+    const allCustomerCredits = await prisma.creditRecord.findMany({
+      where: { customerId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+    });
+
+    // Helper lookup for visit day-number labels
+    const visitMetaMap = new Map<string, { visitNumber: number; formattedDate: string; startTime: Date; totalBill: number; balanceDue: number; paymentStatus: string }>();
+    for (const day of daysMap.values()) {
+      day.visits.forEach((dv, idx) => {
+        visitMetaMap.set(dv.id, {
+          visitNumber: idx + 1,
+          formattedDate: new Date(dv.startTime).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+          startTime: dv.startTime,
+          totalBill: dv.totalBill,
+          balanceDue: dv.balanceDue,
+          paymentStatus: dv.paymentStatus
+        });
+      });
+    }
+
+    const formatPassbookDate = (d: Date | string) => new Date(d).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
+    const formatPassbookTime = (d: Date | string) => new Date(d).toLocaleTimeString('en-IN', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    type RawPassbookEvent = {
+      id: string;
+      entryType: 'old_outstandings' | 'visit_bill' | 'payment' | 'wallet_deposit' | 'wallet_deduction' | 'refund' | 'manual_credit' | 'write_off';
+      sortMs: number;
+      sortTier: number;
+      subOrder: number;
+      timestamp: string;
+      dateStr: string;
+      formattedDate: string;
+      timeStr: string;
+      title: string;
+      subtitle: string;
+      method: string | null;
+      billAmount: number;
+      paidAmount: number;
+      walletDelta: number;
+      debtDelta: number;
+      visitId: string | null;
+      visitNumber: number | null;
+      isUnpaid: boolean;
+      unpaidAmount: number;
+      statusLabel: string | null;
+      details?: any;
+    };
+
+    const postCutEvents: RawPassbookEvent[] = [];
+
+    // 1. Live & completed visits
+    for (const day of daysMap.values()) {
+      day.visits.forEach((v, idx) => {
+        const vNum = idx + 1;
+        const isQuickSale = typeof v.id === 'string' && v.id.startsWith('QS_');
+        const tablesCount = (v.tablePlays || []).length;
+        const itemsCount = (v.orders || []).reduce((sum: number, o: any) => sum + (o.quantity || 1), 0);
+
+        const parts: string[] = [];
+        if (tablesCount > 0) parts.push(`${tablesCount} ${tablesCount === 1 ? 'Table' : 'Tables'} (₹${Math.round(v.tablesTotal || 0)})`);
+        if (itemsCount > 0) parts.push(`${itemsCount} ${itemsCount === 1 ? 'Item' : 'Items'} (₹${Math.round(v.itemsTotal || 0)})`);
+        if ((v.customAmount || 0) !== 0) parts.push(`Custom (₹${Math.round(v.customAmount || 0)})`);
+        if (parts.length === 0) parts.push('Visit Session');
+
+        const isActive = v.status === 'active';
+        const isLoss = v.paymentStatus === 'loss';
+        const unpaidAmt = isLoss ? 0 : Math.round((v.balanceDue || 0) * 100) / 100;
+        const statusLabel = isActive
+          ? 'Live Active'
+          : isLoss
+          ? 'Written Off'
+          : unpaidAmt === 0
+          ? 'Paid'
+          : (v.paidAmount || 0) > 0
+          ? 'Partially Paid'
+          : 'Unpaid';
+
+        postCutEvents.push({
+          id: `visit-${v.id}`,
+          entryType: 'visit_bill',
+          sortMs: new Date(v.startTime).getTime(),
+          sortTier: 2,
+          subOrder: vNum,
+          timestamp: new Date(v.startTime).toISOString(),
+          dateStr: getLocalDateStr(v.startTime),
+          formattedDate: formatPassbookDate(v.startTime),
+          timeStr: formatPassbookTime(v.startTime),
+          title: isQuickSale ? 'Quick Sale Bill' : `Visit #${vNum} Bill`,
+          subtitle: parts.join(' • '),
+          method: null,
+          billAmount: Math.round((v.totalBill || 0) * 100) / 100,
+          paidAmount: 0,
+          walletDelta: 0,
+          debtDelta: Math.round((v.totalBill || 0) * 100) / 100,
+          visitId: v.id,
+          visitNumber: isQuickSale ? null : vNum,
+          isUnpaid: unpaidAmt > 0,
+          unpaidAmount: unpaidAmt,
+          statusLabel,
+          details: {
+            startTime: v.startTime,
+            endTime: v.endTime,
+            status: v.status,
+            tablesTotal: v.tablesTotal || 0,
+            itemsTotal: v.itemsTotal || 0,
+            customAmount: v.customAmount || 0,
+            customAmountNote: v.customAmountNote || null,
+            tablePlays: v.tablePlays || [],
+            orders: v.orders || []
+          }
+        });
+
+        // If an unsettled walk-in was written off as loss, reflect write-off so balance reaches 0
+        if (isLoss && (v.balanceDue || 0) > 0) {
+          const lossTime = v.endTime || v.startTime;
+          postCutEvents.push({
+            id: `loss-${v.id}`,
+            entryType: 'write_off',
+            sortMs: new Date(lossTime).getTime(),
+            sortTier: 4,
+            subOrder: 0,
+            timestamp: new Date(lossTime).toISOString(),
+            dateStr: getLocalDateStr(lossTime),
+            formattedDate: formatPassbookDate(lossTime),
+            timeStr: formatPassbookTime(lossTime),
+            title: 'Walk-in Bill Written Off',
+            subtitle: `Unsettled Visit #${vNum} marked as loss`,
+            method: null,
+            billAmount: 0,
+            paidAmount: Math.round((v.balanceDue || 0) * 100) / 100,
+            walletDelta: 0,
+            debtDelta: -Math.round((v.balanceDue || 0) * 100) / 100,
+            visitId: v.id,
+            visitNumber: vNum,
+            isUnpaid: false,
+            unpaidAmount: 0,
+            statusLabel: 'Written Off'
+          });
+        }
+      });
+    }
+
+    // 2. Post-cutover manual CreditRecords without a visitId (if any)
+    for (const cr of allCustomerCredits) {
+      if (cr.visitId) continue;
+      if (new Date(cr.createdAt).getTime() < cutoverMs) continue;
+      const crDue = Math.max(0, Math.round((cr.amount - (cr.settledAmount || 0)) * 100) / 100);
+      postCutEvents.push({
+        id: `credit-${cr.id}`,
+        entryType: 'manual_credit',
+        sortMs: new Date(cr.createdAt).getTime(),
+        sortTier: 1,
+        subOrder: cr.id,
+        timestamp: new Date(cr.createdAt).toISOString(),
+        dateStr: getLocalDateStr(cr.createdAt),
+        formattedDate: formatPassbookDate(cr.createdAt),
+        timeStr: formatPassbookTime(cr.createdAt),
+        title: 'Manual Credit Charge',
+        subtitle: cr.notes || 'Added directly to account balance',
+        method: null,
+        billAmount: Math.round(cr.amount * 100) / 100,
+        paidAmount: 0,
+        walletDelta: 0,
+        debtDelta: Math.round(cr.amount * 100) / 100,
+        visitId: null,
+        visitNumber: null,
+        isUnpaid: crDue > 0,
+        unpaidAmount: crDue,
+        statusLabel: crDue > 0 ? 'Unpaid' : 'Paid'
+      });
+    }
+
+    // 3. Post-cutover Payments (every rupee paid/deposited/deducted/refunded)
+    const postCutPayments = allCustomerPayments.filter(p => Boolean(p.visitId) || new Date(p.createdAt).getTime() >= cutoverMs);
+    for (const p of postCutPayments) {
+      const vMeta = p.visitId ? visitMetaMap.get(p.visitId) : undefined;
+      const visitLabel = p.visitId
+        ? (p.visitId.startsWith('QS_')
+          ? `Quick Sale (${vMeta?.formattedDate || formatPassbookDate(p.createdAt)})`
+          : `Visit #${vMeta?.visitNumber || ''} (${vMeta?.formattedDate || formatPassbookDate(p.createdAt)})`)
+        : null;
+
+      if (p.type === 'advance_deposit') {
+        postCutEvents.push({
+          id: `pay-${p.id}`,
+          entryType: 'wallet_deposit',
+          sortMs: new Date(p.createdAt).getTime(),
+          sortTier: 3,
+          subOrder: p.id,
+          timestamp: new Date(p.createdAt).toISOString(),
+          dateStr: getLocalDateStr(p.createdAt),
+          formattedDate: formatPassbookDate(p.createdAt),
+          timeStr: formatPassbookTime(p.createdAt),
+          title: 'Added to Wallet',
+          subtitle: visitLabel ? `Excess saved from ${visitLabel}` : 'Direct advance wallet deposit',
+          method: p.method || 'Cash',
+          billAmount: 0,
+          paidAmount: Math.round(p.amount * 100) / 100,
+          walletDelta: Math.round(p.amount * 100) / 100,
+          debtDelta: 0,
+          visitId: p.visitId,
+          visitNumber: vMeta?.visitNumber ?? null,
+          isUnpaid: false,
+          unpaidAmount: 0,
+          statusLabel: 'Wallet'
+        });
+      } else if (p.type === 'transferred_to_advance_balance') {
+        const amt = Math.abs(Math.round(p.amount * 100) / 100);
+        postCutEvents.push({
+          id: `pay-${p.id}`,
+          entryType: 'wallet_deposit',
+          sortMs: new Date(p.createdAt).getTime(),
+          sortTier: 3,
+          subOrder: p.id,
+          timestamp: new Date(p.createdAt).toISOString(),
+          dateStr: getLocalDateStr(p.createdAt),
+          formattedDate: formatPassbookDate(p.createdAt),
+          timeStr: formatPassbookTime(p.createdAt),
+          title: 'Saved Surplus to Wallet',
+          subtitle: visitLabel ? `Unused advance from ${visitLabel} moved to wallet` : 'Moved to advance wallet',
+          method: 'Wallet',
+          billAmount: 0,
+          paidAmount: 0,
+          walletDelta: amt,
+          debtDelta: amt, // cancels excess from prior visit_payment on the same visit
+          visitId: p.visitId,
+          visitNumber: vMeta?.visitNumber ?? null,
+          isUnpaid: false,
+          unpaidAmount: 0,
+          statusLabel: 'Wallet'
+        });
+      } else if (p.type === 'refund') {
+        const amt = Math.abs(Math.round(p.amount * 100) / 100);
+        postCutEvents.push({
+          id: `pay-${p.id}`,
+          entryType: 'refund',
+          sortMs: new Date(p.createdAt).getTime(),
+          sortTier: 3,
+          subOrder: p.id,
+          timestamp: new Date(p.createdAt).toISOString(),
+          dateStr: getLocalDateStr(p.createdAt),
+          formattedDate: formatPassbookDate(p.createdAt),
+          timeStr: formatPassbookTime(p.createdAt),
+          title: 'Cash / UPI Refunded',
+          subtitle: visitLabel ? `Surplus refunded for ${visitLabel}` : 'Advance refunded to customer',
+          method: p.method || 'Cash',
+          billAmount: amt,
+          paidAmount: 0,
+          walletDelta: 0,
+          debtDelta: amt,
+          visitId: p.visitId,
+          visitNumber: vMeta?.visitNumber ?? null,
+          isUnpaid: false,
+          unpaidAmount: 0,
+          statusLabel: 'Refunded'
+        });
+      } else if (p.type === 'advance_deduction') {
+        postCutEvents.push({
+          id: `pay-${p.id}`,
+          entryType: 'wallet_deduction',
+          sortMs: new Date(p.createdAt).getTime(),
+          sortTier: 3,
+          subOrder: p.id,
+          timestamp: new Date(p.createdAt).toISOString(),
+          dateStr: getLocalDateStr(p.createdAt),
+          formattedDate: formatPassbookDate(p.createdAt),
+          timeStr: formatPassbookTime(p.createdAt),
+          title: 'Paid from Wallet',
+          subtitle: visitLabel ? `Auto-deducted for ${visitLabel}` : 'Paid from pre-paid wallet',
+          method: 'Wallet',
+          billAmount: 0,
+          paidAmount: Math.round(p.amount * 100) / 100,
+          walletDelta: -Math.round(p.amount * 100) / 100,
+          debtDelta: -Math.round(p.amount * 100) / 100,
+          visitId: p.visitId,
+          visitNumber: vMeta?.visitNumber ?? null,
+          isUnpaid: false,
+          unpaidAmount: 0,
+          statusLabel: 'Wallet'
+        });
+      } else if (p.type === 'credit_settlement') {
+        const isWalletTransfer = p.method === 'Advance Deposit Transfer';
+        postCutEvents.push({
+          id: `pay-${p.id}`,
+          entryType: isWalletTransfer ? 'wallet_deduction' : 'payment',
+          sortMs: new Date(p.createdAt).getTime(),
+          sortTier: 3,
+          subOrder: p.id,
+          timestamp: new Date(p.createdAt).toISOString(),
+          dateStr: getLocalDateStr(p.createdAt),
+          formattedDate: formatPassbookDate(p.createdAt),
+          timeStr: formatPassbookTime(p.createdAt),
+          title: isWalletTransfer ? 'Debt Paid from Wallet' : 'Balance Payment Received',
+          subtitle: visitLabel ? `Cleared past dues during ${visitLabel}` : 'Direct counter balance settlement',
+          method: isWalletTransfer ? 'Wallet' : (p.method || 'Cash'),
+          billAmount: 0,
+          paidAmount: Math.round(p.amount * 100) / 100,
+          walletDelta: isWalletTransfer ? -Math.round(p.amount * 100) / 100 : 0,
+          debtDelta: -Math.round(p.amount * 100) / 100,
+          visitId: p.visitId,
+          visitNumber: vMeta?.visitNumber ?? null,
+          isUnpaid: false,
+          unpaidAmount: 0,
+          statusLabel: 'Paid'
+        });
+      } else {
+        // visit_payment
+        postCutEvents.push({
+          id: `pay-${p.id}`,
+          entryType: 'payment',
+          sortMs: new Date(p.createdAt).getTime(),
+          sortTier: 3,
+          subOrder: p.id,
+          timestamp: new Date(p.createdAt).toISOString(),
+          dateStr: getLocalDateStr(p.createdAt),
+          formattedDate: formatPassbookDate(p.createdAt),
+          timeStr: formatPassbookTime(p.createdAt),
+          title: 'Payment Received',
+          subtitle: visitLabel ? `Paid for ${visitLabel}` : 'Visit payment collected',
+          method: p.method || 'Cash',
+          billAmount: 0,
+          paidAmount: Math.round(p.amount * 100) / 100,
+          walletDelta: 0,
+          debtDelta: -Math.round(p.amount * 100) / 100,
+          visitId: p.visitId,
+          visitNumber: vMeta?.visitNumber ?? null,
+          isUnpaid: false,
+          unpaidAmount: 0,
+          statusLabel: 'Paid'
+        });
+      }
+    }
+
+    // Compute exact post-cutover totals & derive opening Old Outstandings balance
+    const activeVisitsDue = Math.round(
+      Array.from(daysMap.values())
+        .flatMap(d => d.visits)
+        .filter(v => v.status === 'active')
+        .reduce((sum, v) => sum + Math.max(0, (v.totalBill || 0) - (v.visitPaid || 0)), 0) * 100
+    ) / 100;
+    const unsettledWalkinDue = Math.round(
+      Array.from(daysMap.values())
+        .flatMap(d => d.visits)
+        .filter(v => v.status !== 'active' && v.paymentStatus === 'unsettled')
+        .reduce((sum, v) => sum + (v.balanceDue || 0), 0) * 100
+    ) / 100;
+
+    const endingDueWithActive = Math.round((currentCreditDue + activeVisitsDue + unsettledWalkinDue) * 100) / 100;
+    const netPostCutDebtDelta = Math.round(postCutEvents.reduce((sum, ev) => sum + ev.debtDelta, 0) * 100) / 100;
+    const oldOutstandingsOpening = Math.max(0, Math.round((endingDueWithActive - netPostCutDebtDelta) * 100) / 100);
+
+    const preCutNullCredits = allCustomerCredits.filter(
+      cr => !cr.visitId && new Date(cr.createdAt).getTime() < cutoverMs
+    );
+    const unpaidLegacyDue = Math.round(
+      preCutNullCredits
+        .filter(cr => cr.status === 'unpaid')
+        .reduce((sum, cr) => sum + Math.max(0, cr.amount - (cr.settledAmount || 0)), 0) * 100
+    ) / 100;
+    const unpaidTodayVisitsDue = Math.round(
+      unpaidCredits
+        .filter(cr => cr.visitId && getLocalDateStr(cr.visit ? cr.visit.startTime : cr.createdAt) === todayStr)
+        .reduce((sum, cr) => sum + Math.max(0, cr.amount - (cr.settledAmount || 0)), 0) * 100
+    ) / 100;
+    const unpaidEarlierVisitsDue = Math.round(
+      unpaidCredits
+        .filter(cr => cr.visitId && getLocalDateStr(cr.visit ? cr.visit.startTime : cr.createdAt) !== todayStr)
+        .reduce((sum, cr) => sum + Math.max(0, cr.amount - (cr.settledAmount || 0)), 0) * 100
+    ) / 100;
+
+    // Include single "Old Outstandings" row whenever customer has legacy sessions, historical credits, or non-zero carried balance
+    const hasLegacyHistory = legacySessions.length > 0 || preCutNullCredits.length > 0 || oldOutstandingsOpening > 0;
+    const chronologicalEvents: RawPassbookEvent[] = [...postCutEvents];
+
+    if (hasLegacyHistory) {
+      const earliestLegacyDt = earliestLegacy?.startTime
+        || (preCutNullCredits[0]?.createdAt)
+        || new Date(cutoverMs);
+      const latestLegacyDt = (legacySessions[0]?.startTime)
+        || (preCutNullCredits[preCutNullCredits.length - 1]?.createdAt)
+        || new Date(cutoverMs);
+
+      const dateRangeLabel = legacySessions.length > 0
+        ? `${legacySessions.length} Legacy ${legacySessions.length === 1 ? 'Session' : 'Sessions'} (${formatPassbookDate(earliestLegacyDt)} – ${formatPassbookDate(latestLegacyDt)})`
+        : 'Previous Historical Account';
+
+      const legTimeMs = Math.min(new Date(latestLegacyDt).getTime(), cutoverMs - 1000);
+      chronologicalEvents.push({
+        id: 'old-outstandings',
+        entryType: 'old_outstandings',
+        sortMs: legTimeMs,
+        sortTier: 0,
+        subOrder: 0,
+        timestamp: new Date(legTimeMs).toISOString(),
+        dateStr: getLocalDateStr(latestLegacyDt),
+        formattedDate: formatPassbookDate(latestLegacyDt),
+        timeStr: formatPassbookTime(latestLegacyDt),
+        title: 'Old Outstandings',
+        subtitle: oldOutstandingsOpening > 0
+          ? `${dateRangeLabel} • Balance carried forward`
+          : `${dateRangeLabel} • All cleared`,
+        method: null,
+        billAmount: oldOutstandingsOpening,
+        paidAmount: 0,
+        walletDelta: 0,
+        debtDelta: oldOutstandingsOpening,
+        visitId: null,
+        visitNumber: null,
+        isUnpaid: unpaidLegacyDue > 0,
+        unpaidAmount: unpaidLegacyDue,
+        statusLabel: unpaidLegacyDue > 0 ? 'Unpaid' : 'Cleared',
+        details: {
+          legacyCount: legacySessions.length,
+          legacyTotalBilled: Math.round(legacySpend * 100) / 100,
+          legacyPaidBeforeCutover: Math.round(legacyPaid * 100) / 100,
+          openingBalance: oldOutstandingsOpening,
+          currentRemainingDue: unpaidLegacyDue,
+          dateRangeLabel
+        }
+      });
+    }
+
+    // Sort strictly oldest -> newest to compute exact running balance & running wallet
+    chronologicalEvents.sort((a, b) => {
+      if (a.sortMs !== b.sortMs) return a.sortMs - b.sortMs;
+      if (a.sortTier !== b.sortTier) return a.sortTier - b.sortTier;
+      return a.subOrder - b.subOrder;
+    });
+
+    let runningDue = 0;
+    let runningWallet = 0;
+    const passbookAsc = chronologicalEvents.map(ev => {
+      runningDue = Math.round((runningDue + ev.debtDelta) * 100) / 100;
+      runningWallet = Math.max(0, Math.round((runningWallet + ev.walletDelta) * 100) / 100);
+      return {
+        ...ev,
+        runningDue,
+        runningWallet
+      };
+    });
+
+    const passbook = passbookAsc.reverse();
+
+    const postCutManualCreditSpend = allCustomerCredits
+      .filter(cr => !cr.visitId && new Date(cr.createdAt).getTime() >= cutoverMs)
+      .reduce((sum, cr) => sum + (cr.amount || 0), 0);
+    const totalLifetimePayment = await computeRealLifetimePaid(customerId);
+    const billedLifetimeSpend = totalLifetimeBill + legacySpend + postCutManualCreditSpend;
+    const settledPlusDueSpend = Math.max(0, totalLifetimePayment - (customer.advanceBalance || 0)) + currentCreditDue;
+    const totalLifetimeSpend = Math.round(Math.max(billedLifetimeSpend, settledPlusDueSpend) * 100) / 100;
 
     res.json({
       customer: {
@@ -467,6 +949,10 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         lifetimePaid: totalLifetimePayment,
         currentCreditDue,
         currentUdharDue: currentCreditDue,
+        unpaidLegacyDue,
+        unpaidTodayVisitsDue,
+        unpaidEarlierVisitsDue,
+        activeVisitsDue,
         totalCreditSettledLifetime,
         advanceBalance: customer.advanceBalance || 0,
         previousCreditDue,
@@ -475,6 +961,7 @@ router.get('/:phone/history', authenticateToken, async (req, res) => {
         unpaidUdharsBreakdown: unpaidCreditBreakdown,
         debtSettlementHistory
       },
+      passbook,
       timeline,
       legacySessions: legacySessions.map(ls => ({
         id: ls.id,
@@ -609,11 +1096,12 @@ router.post('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Phone number is required' });
     }
 
-    // Standardize to strictly 10 digits
-    const cleanPhone = phone.trim().replace(/\D/g, '').slice(-10);
-    if (!cleanPhone || cleanPhone.length !== 10) {
-      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile phone number' });
+    // Standardize and validate strictly 10 digits (never silently truncate arbitrary >10 digit inputs)
+    const phoneCheck = normalizeIndianPhone(phone);
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ error: phoneCheck.error });
     }
+    const cleanPhone = phoneCheck.phone;
 
     const cleanFirst = firstName.trim();
     const cleanLast = (lastName || '').trim();
@@ -709,10 +1197,11 @@ router.post('/:idOrPhone/register-walkin', authenticateToken, async (req, res) =
       return res.status(400).json({ error: 'A valid 10-digit mobile phone number is required to register.' });
     }
 
-    const cleanPhone = phone.trim().replace(/\D/g, '').slice(-10);
-    if (!cleanPhone || cleanPhone.length !== 10) {
-      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile phone number.' });
+    const phoneCheck = normalizeIndianPhone(phone);
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ error: phoneCheck.error });
     }
+    const cleanPhone = phoneCheck.phone;
 
     // Find the customer by ID or phone
     const isId = !isNaN(Number(idOrPhone)) && Number(idOrPhone) > 0 && Number(idOrPhone) <= 2147483647;
@@ -869,9 +1358,11 @@ router.post('/:id/advance', authenticateToken, async (req: any, res) => {
       });
     }
 
+    await recalculateCustomerStats(customerId);
+
     const updated = await prisma.customer.findUnique({
       where: { id: customerId },
-      select: { id: true, name: true, phone: true, advanceBalance: true, currentCreditDue: true }
+      select: { id: true, name: true, phone: true, advanceBalance: true, currentCreditDue: true, lifetimeSpend: true, lifetimePaid: true }
     });
 
     broadcast({ type: 'CUSTOMER_ADVANCE_UPDATE', customer: updated });

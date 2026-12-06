@@ -5,6 +5,7 @@ import { broadcast } from '../websocket';
 import { runNightlyAutoClose } from '../services/autoClose.service';
 import { getPlayHourlyRate } from '../utils/pricing';
 import { reconcileCustomerWallet, applyAdvanceTowardsDebt } from '../services/walletReconciliation.service';
+import { recalculateCustomerStats, syncVisitBalanceFromCredits } from '../utils/customerStats';
 
 const router = Router();
 
@@ -130,11 +131,14 @@ router.post('/', authenticateToken, async (req: any, res) => {
       }
     });
 
-    // Update customer total visits count
+    // Update customer total visits count (and lifetime stats if upfront advance was paid)
     await prisma.customer.update({
       where: { id: customer.id },
       data: { totalVisits: { increment: 1 } }
     });
+    if (hasAdvance) {
+      await recalculateCustomerStats(customer.id);
+    }
 
     broadcast({ type: 'VISIT_START', visit, session: visit });
     res.status(201).json(visit);
@@ -391,6 +395,11 @@ router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
           balanceDue: { increment: finalCost }
         }
       });
+    } else {
+      await prisma.visit.update({
+        where: { id: visit.id },
+        data: { updatedAt: new Date() }
+      });
     }
 
     broadcast({ type: 'TABLE_PLAY_START', play: tablePlay, visitId });
@@ -489,11 +498,15 @@ router.delete('/:id/table-play/:playId', authenticateToken, async (req, res) => 
   try {
     const play = await prisma.tablePlay.findFirst({
       where: { id: playId, visitId },
-      include: { table: true }
+      include: { table: true, visit: true }
     });
 
     if (!play) {
       return res.status(404).json({ error: 'Table play record not found' });
+    }
+
+    if (play.visit && play.visit.status === 'completed') {
+      return res.status(400).json({ error: 'Cannot delete table entry from a closed visit' });
     }
 
     await prisma.$transaction([
@@ -855,6 +868,12 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Visit not found' });
     }
 
+    if (visit.status === 'completed') {
+      return res.status(400).json({
+        error: 'Visit is already closed. Use the balance settlement flow to settle any remaining dues.'
+      });
+    }
+
     const now = new Date();
 
     // 1. End any active table plays
@@ -966,6 +985,9 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
             });
             remainingToSettle = 0;
           }
+          if (cr.visitId) {
+            await syncVisitBalanceFromCredits(prisma, cr.visitId);
+          }
         }
 
         const actuallySettledCredit = excessForCredit - remainingToSettle;
@@ -1015,7 +1037,9 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
         const { settledDebt, remainingAdvance } = await applyAdvanceTowardsDebt(
           visit.customerId,
           totalSurplus,
-          paymentMethod || 'Cash'
+          paymentMethod || 'Cash',
+          undefined,
+          visit.id
         );
 
         if (remainingAdvance > 0) {
@@ -1099,32 +1123,24 @@ router.post('/:id/close', authenticateToken, async (req, res) => {
       }
     });
 
-    // 6. Update Customer Lifetime Totals & Live Credit Due
-    const customerStats = await prisma.$queryRaw<any[]>`
-      SELECT
-        COALESCE(SUM(cr.amount - cr."settledAmount"), 0) as current_credit_due,
-        COALESCE((SELECT SUM("visitTotal") FROM "Visit" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_spend,
-        COALESCE((SELECT SUM(amount) FROM "Payment" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_paid
-      FROM "CreditRecord" cr
-      WHERE cr."customerId" = ${visit.customerId} AND cr.status = 'unpaid'
-    `;
-
-    if (customerStats && customerStats.length > 0) {
-      await prisma.customer.update({
-        where: { id: visit.customerId },
-        data: {
-          currentCreditDue: Number(customerStats[0].current_credit_due) || 0,
-          lifetimeSpend: Number(customerStats[0].lifetime_spend) || 0,
-          lifetimePaid: Number(customerStats[0].lifetime_paid) || 0
-        }
-      });
-    }
-
-    // 7. Enforce strict mutual exclusivity between advanceBalance and unpaid debts
+    // 6. Enforce strict mutual exclusivity between advanceBalance and unpaid debts,
+    //    then recompute canonical customer lifetime totals & return fresh visit+customer
     await reconcileCustomerWallet(visit.customerId);
+    await recalculateCustomerStats(visit.customerId);
 
-    broadcast({ type: 'VISIT_CLOSE', visit: updatedVisit, session: updatedVisit });
-    res.json(updatedVisit);
+    const finalVisit = await prisma.visit.findUnique({
+      where: { id: visitId },
+      include: {
+        customer: true,
+        orders: { include: { menuItem: true } },
+        tablePlays: { include: { table: true } },
+        payments: true,
+        creditRecords: true
+      }
+    }) || updatedVisit;
+
+    broadcast({ type: 'VISIT_CLOSE', visit: finalVisit, session: finalVisit });
+    res.json(finalVisit);
   } catch (error: any) {
     console.error('Error closing visit:', error);
     res.status(500).json({ error: error.message });
@@ -1183,6 +1199,8 @@ router.post('/:id/apply-advance-balance', authenticateToken, async (req: any, re
       })
     ]);
 
+    await recalculateCustomerStats(cust.id);
+
     broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit });
     res.json({ success: true, appliedAmount: toDeduct, remainingAdvanceBalance: updatedCust.advanceBalance, visit: updatedVisit });
   } catch (error: any) {
@@ -1227,19 +1245,114 @@ router.post('/:id/advance', authenticateToken, async (req: any, res) => {
       });
     }
 
-    const updatedVisit = await prisma.visit.update({
+    await recalculateVisitTotals(prisma, visit.id);
+    await recalculateCustomerStats(visit.customerId);
+
+    const updatedVisit = await prisma.visit.findUnique({
       where: { id: visit.id },
-      data: {
-        paidAmount: { increment: remainingAdvance },
-        balanceDue: Math.max(0, visit.visitTotal - (visit.paidAmount + remainingAdvance))
-      },
-      include: { customer: true, payments: true, orders: true, tablePlays: true }
+      include: { customer: true, payments: true, orders: true, tablePlays: true, creditRecords: true }
     });
 
     broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit });
     res.json({ success: true, payment, settledDebt, depositedToVisit: remainingAdvance, visit: updatedVisit });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// 8e. POST /api/visits/:id/custom-amount - Add a custom charge (with optional note) to an active visit
+router.post('/:id/custom-amount', authenticateToken, async (req: any, res) => {
+  const visitId = req.params.id;
+  const { amount, note } = req.body;
+  const numAmount = Math.round(parseFloat(amount) * 100) / 100;
+
+  if (isNaN(numAmount) || numAmount <= 0) {
+    return res.status(400).json({ error: 'Valid positive custom amount is required' });
+  }
+
+  try {
+    const visit = await prisma.visit.findUnique({ where: { id: visitId } });
+    if (!visit) {
+      return res.status(404).json({ error: 'Visit not found' });
+    }
+    if (visit.status !== 'active') {
+      return res.status(400).json({ error: 'Cannot add custom amount to a closed visit' });
+    }
+
+    const cleanNote = typeof note === 'string' ? note.trim() : '';
+    let nextNote = visit.customAmountNote || null;
+    if (cleanNote) {
+      nextNote = nextNote ? `${nextNote} • ${cleanNote}` : cleanNote;
+    }
+
+    const updatedVisit = await prisma.$transaction(async (tx) => {
+      await tx.visit.update({
+        where: { id: visitId },
+        data: {
+          customAmount: { increment: numAmount },
+          customAmountNote: nextNote
+        }
+      });
+      await recalculateVisitTotals(tx, visitId);
+      return await tx.visit.findUnique({
+        where: { id: visitId },
+        include: {
+          customer: true,
+          orders: { include: { menuItem: true } },
+          tablePlays: { include: { table: true } },
+          payments: true,
+          creditRecords: true
+        }
+      });
+    });
+
+    broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit, visitId });
+    res.json({ success: true, visit: updatedVisit });
+  } catch (error: any) {
+    console.error('Error adding custom amount:', error);
+    res.status(500).json({ error: error.message || 'Failed to add custom amount' });
+  }
+});
+
+// 8f. DELETE /api/visits/:id/custom-amount - Clear custom amount & note on an active visit
+router.delete('/:id/custom-amount', authenticateToken, async (req: any, res) => {
+  const visitId = req.params.id;
+
+  try {
+    const visit = await prisma.visit.findUnique({ where: { id: visitId } });
+    if (!visit) {
+      return res.status(404).json({ error: 'Visit not found' });
+    }
+    if (visit.status !== 'active') {
+      return res.status(400).json({ error: 'Cannot remove custom amount from a closed visit' });
+    }
+
+    const updatedVisit = await prisma.$transaction(async (tx) => {
+      await tx.visit.update({
+        where: { id: visitId },
+        data: {
+          customAmount: 0,
+          customAmountNote: null
+        }
+      });
+      await recalculateVisitTotals(tx, visitId);
+      return await tx.visit.findUnique({
+        where: { id: visitId },
+        include: {
+          customer: true,
+          orders: { include: { menuItem: true } },
+          tablePlays: { include: { table: true } },
+          payments: true,
+          creditRecords: true
+        }
+      });
+    });
+
+    broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit, visitId });
+    res.json({ success: true, visit: updatedVisit });
+  } catch (error: any) {
+    console.error('Error clearing custom amount:', error);
+    res.status(500).json({ error: error.message || 'Failed to clear custom amount' });
   }
 });
 
@@ -1256,37 +1369,78 @@ router.post('/:id/settle-unsettled', authenticateToken, async (req, res) => {
   try {
     const visit = await prisma.visit.findUnique({
       where: { id: visitId },
-      include: { payments: true, customer: true }
+      include: { payments: true, customer: true, creditRecords: true }
     });
 
     if (!visit) {
       return res.status(404).json({ error: 'Visit not found' });
     }
 
-    // Record payment
-    await prisma.payment.create({
-      data: {
-        customerId: visit.customerId,
-        visitId: visit.id,
-        amount: numPay,
-        method: paymentMethod || 'Cash',
-        type: 'visit_payment'
+    if (visit.status === 'active') {
+      return res.status(400).json({ error: 'Visit is still active. Close the visit to settle payment.' });
+    }
+
+    // If this visit has unpaid CreditRecords, settle them first
+    const unpaidVisitCredits = (visit.creditRecords || []).filter(cr => cr.status === 'unpaid');
+    if (unpaidVisitCredits.length > 0) {
+      let rem = numPay;
+      for (const cr of unpaidVisitCredits) {
+        if (rem <= 0) break;
+        const due = Math.max(0, Math.round((cr.amount - cr.settledAmount) * 100) / 100);
+        const toSettle = Math.min(rem, due);
+        if (toSettle > 0) {
+          const newSettled = Math.round((cr.settledAmount + toSettle) * 100) / 100;
+          const isPaid = newSettled >= cr.amount;
+          await prisma.creditRecord.update({
+            where: { id: cr.id },
+            data: { settledAmount: isPaid ? cr.amount : newSettled, status: isPaid ? 'paid' : 'unpaid' }
+          });
+          await prisma.payment.create({
+            data: {
+              customerId: visit.customerId,
+              visitId: null,
+              amount: toSettle,
+              method: paymentMethod || 'Cash',
+              type: 'credit_settlement'
+            }
+          });
+          rem = Math.round((rem - toSettle) * 100) / 100;
+        }
       }
-    });
+      await syncVisitBalanceFromCredits(prisma, visit.id);
+    } else {
+      // Unsettled auto-closed walk-in visit (no CreditRecord)
+      await prisma.payment.create({
+        data: {
+          customerId: visit.customerId,
+          visitId: visit.id,
+          amount: numPay,
+          method: paymentMethod || 'Cash',
+          type: 'visit_payment'
+        }
+      });
 
-    // Recompute visit totals
-    const allPayments = await prisma.payment.findMany({ where: { visitId: visit.id } });
-    const totalPaid = allPayments.reduce((sum, p) => sum + p.amount, 0);
-    const balanceDue = Math.max(0, visit.visitTotal - totalPaid);
-    const paymentStatus = balanceDue === 0 ? 'paid' : 'partially_paid';
+      const allPayments = await prisma.payment.findMany({ where: { visitId: visit.id } });
+      const totalPaid = allPayments
+        .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+        .reduce((sum, p) => sum + p.amount, 0);
+      const balanceDue = Math.max(0, visit.visitTotal - totalPaid);
+      const paymentStatus = balanceDue === 0 ? 'paid' : 'partially_paid';
 
-    const updatedVisit = await prisma.visit.update({
+      await prisma.visit.update({
+        where: { id: visit.id },
+        data: {
+          paidAmount: totalPaid,
+          balanceDue,
+          paymentStatus
+        }
+      });
+    }
+
+    await recalculateCustomerStats(visit.customerId);
+
+    const updatedVisit = await prisma.visit.findUnique({
       where: { id: visit.id },
-      data: {
-        paidAmount: totalPaid,
-        balanceDue,
-        paymentStatus
-      },
       include: {
         customer: true,
         orders: { include: { menuItem: true } },
@@ -1295,27 +1449,6 @@ router.post('/:id/settle-unsettled', authenticateToken, async (req, res) => {
         creditRecords: true
       }
     });
-
-    // Update customer lifetime stats
-    const customerStats = await prisma.$queryRaw<any[]>`
-      SELECT
-        COALESCE(SUM(cr.amount - cr."settledAmount"), 0) as current_credit_due,
-        COALESCE((SELECT SUM("visitTotal") FROM "Visit" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_spend,
-        COALESCE((SELECT SUM(amount) FROM "Payment" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_paid
-      FROM "CreditRecord" cr
-      WHERE cr."customerId" = ${visit.customerId} AND cr.status = 'unpaid'
-    `;
-
-    if (customerStats && customerStats.length > 0) {
-      await prisma.customer.update({
-        where: { id: visit.customerId },
-        data: {
-          currentCreditDue: Number(customerStats[0].current_credit_due) || 0,
-          lifetimeSpend: Number(customerStats[0].lifetime_spend) || 0,
-          lifetimePaid: Number(customerStats[0].lifetime_paid) || 0
-        }
-      });
-    }
 
     broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit });
     res.json(updatedVisit);
@@ -1359,26 +1492,8 @@ router.post('/:id/mark-loss', authenticateToken, async (req, res) => {
       where: { visitId: visit.id }
     });
 
-    // Recalculate customer credit due
-    const customerStats = await prisma.$queryRaw<any[]>`
-      SELECT
-        COALESCE(SUM(cr.amount - cr."settledAmount"), 0) as current_credit_due,
-        COALESCE((SELECT SUM("visitTotal") FROM "Visit" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_spend,
-        COALESCE((SELECT SUM(amount) FROM "Payment" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_paid
-      FROM "CreditRecord" cr
-      WHERE cr."customerId" = ${visit.customerId} AND cr.status = 'unpaid'
-    `;
-
-    if (customerStats && customerStats.length > 0) {
-      await prisma.customer.update({
-        where: { id: visit.customerId },
-        data: {
-          currentCreditDue: Number(customerStats[0].current_credit_due) || 0,
-          lifetimeSpend: Number(customerStats[0].lifetime_spend) || 0,
-          lifetimePaid: Number(customerStats[0].lifetime_paid) || 0
-        }
-      });
-    }
+    // Recalculate customer stats canonically
+    await recalculateCustomerStats(visit.customerId);
 
     broadcast({ type: 'VISIT_UPDATE', visit: updatedVisit });
     res.json(updatedVisit);
@@ -1481,15 +1596,12 @@ router.post('/quick-sale', authenticateToken, async (req: any, res) => {
       }
     });
 
-    // Update customer lifetime stats
+    // Update customer lifetime stats canonically
     await prisma.customer.update({
       where: { id: customer.id },
-      data: {
-        lifetimeSpend: { increment: itemsTotal },
-        lifetimePaid: { increment: itemsTotal },
-        totalVisits: { increment: 1 }
-      }
+      data: { totalVisits: { increment: 1 } }
     });
+    await recalculateCustomerStats(customer.id);
 
     // Auto-deduct inventory stock for quick-order items
     try {
@@ -1706,6 +1818,11 @@ router.post('/:id/send-whatsapp', authenticateToken, async (req, res) => {
         msg += `• ${label} = ₹${tp.cost.toFixed(2)}\n`;
       });
       msg += `\n`;
+    }
+
+    if (visit.customAmount && visit.customAmount !== 0) {
+      msg += `➕ *CUSTOM AMOUNT*\n`;
+      msg += `• ${visit.customAmountNote ? visit.customAmountNote : 'Custom Charge'} = ₹${visit.customAmount.toFixed(2)}\n\n`;
     }
 
     msg += `━━━━━━━━━━━━━━━━━━━━━\n`;

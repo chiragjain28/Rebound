@@ -70,6 +70,7 @@ model Visit {
   customer             Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
   startTime            DateTime       @default(now())
   endTime              DateTime?
+  updatedAt            DateTime       @default(now()) @updatedAt
   status               String         @default("active") // "active" | "completed"
   staffUsername        String
   staff                Staff          @relation(fields: [staffUsername], references: [username])
@@ -78,6 +79,7 @@ model Visit {
   itemsTotal           Float          @default(0)
   tablesTotal          Float          @default(0)
   customAmount         Float          @default(0)
+  customAmountNote     String?
   visitTotal           Float          @default(0)
   paidAmount           Float          @default(0)
   balanceDue           Float          @default(0)

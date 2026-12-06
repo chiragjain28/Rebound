@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../lib/api';
+import { parsePhoneInput } from '../lib/phone';
 import { 
   X, 
   UserCheck, 
@@ -45,18 +46,11 @@ export const RegisterWalkinModal: React.FC<RegisterWalkinModalProps> = ({
   const [duplicateCustomer, setDuplicateCustomer] = useState<{ id: number; name: string; phone: string } | null>(null);
   const phoneCheckTimeout = useRef<NodeJS.Timeout | null>(null);
 
-  const rawDigits = phone.trim().replace(/\D/g, '');
-  let cleanPhone = rawDigits;
-  if (rawDigits.length === 11 && rawDigits.startsWith('0')) {
-    cleanPhone = rawDigits.slice(1);
-  } else if (rawDigits.length === 12 && rawDigits.startsWith('91')) {
-    cleanPhone = rawDigits.slice(2);
-  } else if (rawDigits.length > 10) {
-    cleanPhone = rawDigits.slice(-10);
-  }
+  const phoneCheck = parsePhoneInput(phone);
+  const cleanPhone = phoneCheck.cleanPhone;
 
   useEffect(() => {
-    if (cleanPhone.length < 10) {
+    if (!phoneCheck.isValid) {
       setDuplicateCustomer(null);
       setCheckingDuplicate(false);
       return;
@@ -90,7 +84,7 @@ export const RegisterWalkinModal: React.FC<RegisterWalkinModalProps> = ({
     };
   }, [cleanPhone, customerId]);
 
-  const isFormValid = firstName.trim().length > 0 && cleanPhone.length === 10 && !duplicateCustomer && !checkingDuplicate;
+  const isFormValid = firstName.trim().length > 0 && phoneCheck.isValid && !duplicateCustomer && !checkingDuplicate;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,8 +98,8 @@ export const RegisterWalkinModal: React.FC<RegisterWalkinModalProps> = ({
       return;
     }
 
-    if (cleanPhone.length !== 10) {
-      setError(`Mobile phone number must be 10 digits (currently ${cleanPhone.length} digits)`);
+    if (!phoneCheck.isValid) {
+      setError(phoneCheck.error || `Mobile phone number must be 10 digits (currently ${phoneCheck.digitsCount} digits)`);
       return;
     }
 
@@ -190,6 +184,8 @@ export const RegisterWalkinModal: React.FC<RegisterWalkinModalProps> = ({
               <div className="relative">
                 <User className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
+                  id="register-walkin-first-name"
+                  name="firstName"
                   type="text"
                   required
                   value={firstName}
@@ -205,6 +201,8 @@ export const RegisterWalkinModal: React.FC<RegisterWalkinModalProps> = ({
                 Last Name <span className="text-slate-400 text-[10px] normal-case">(optional)</span>
               </label>
               <input
+                id="register-walkin-last-name"
+                name="lastName"
                 type="text"
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
@@ -220,17 +218,31 @@ export const RegisterWalkinModal: React.FC<RegisterWalkinModalProps> = ({
               <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Phone Number <span className="text-rose-500">*</span>
               </label>
-              <span className={`text-[10px] font-mono font-medium ${cleanPhone.length === 10 ? 'text-emerald-600 font-bold' : 'text-slate-400'}`}>
-                {cleanPhone.length === 10 ? '✓ 10 digits' : `${cleanPhone.length}/10 digits`}
+              <span className={`text-[10px] font-mono font-medium ${
+                phoneCheck.isValid
+                  ? 'text-emerald-600 font-bold'
+                  : (phoneCheck.hasInvalidChars || phoneCheck.digitsCount > 10)
+                  ? 'text-rose-600 font-bold'
+                  : 'text-slate-400'
+              }`}>
+                {phoneCheck.isValid
+                  ? '✓ 10 digits'
+                  : phoneCheck.hasInvalidChars
+                  ? 'Digits only (0-9)'
+                  : phoneCheck.digitsCount > 10
+                  ? `${phoneCheck.digitsCount}/10 digits (too many)`
+                  : `${phoneCheck.digitsCount}/10 digits`}
               </span>
             </div>
             <div className="relative">
               <Phone className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
+                id="register-walkin-phone"
+                name="phone"
                 type="tel"
                 required
                 autoFocus
-                maxLength={14}
+                maxLength={15}
                 value={phone}
                 onChange={(e) => {
                   setPhone(e.target.value);

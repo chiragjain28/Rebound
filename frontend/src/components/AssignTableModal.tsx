@@ -68,6 +68,35 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
 
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Live customer search
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+
+    setSearching(true);
+    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+
+    searchTimeoutRef.current = setTimeout(async () => {
+      try {
+        const results = await api.get(`/customers/search?q=${encodeURIComponent(q)}`);
+        setSearchResults(Array.isArray(results) ? results : []);
+      } catch (err) {
+        console.error('Customer search failed:', err);
+        setSearchResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 200);
+
+    return () => {
+      if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+    };
+  }, [searchQuery]);
+
   // Dynamic PS4 rate
   const ps4Rate = playerCount === 1 ? 80 : playerCount === 2 ? 150 : 200;
 
@@ -161,6 +190,11 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
 
     if (!cleanName) {
       setError('Customer name is required');
+      return;
+    }
+
+    if (cleanPhone.length > 0 && cleanPhone.length !== 10) {
+      setError('Please enter a valid 10-digit phone number or leave it blank for a quick walk-in.');
       return;
     }
 
@@ -369,7 +403,7 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
 
               {(() => {
                 const { durationMins } = computeAssignTimes();
-                let rate = table.ratePerHour || (table.gameType === 'MidSnooker' ? 220 : 160);
+                let rate = table.ratePerHour || (table.gameType === 'PS4' ? ps4Rate : table.gameType === 'MidSnooker' ? 220 : 160);
                 if (table.gameType === 'PS4') {
                   rate = ps4Rate;
                 }
@@ -407,6 +441,8 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
             <div className="relative">
               <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
               <input
+                id="assign-table-customer-search"
+                name="assignCustomerSearch"
                 type="text"
                 autoFocus
                 value={searchQuery}
@@ -523,6 +559,8 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
                 Customer Name <span className="text-rose-500">*</span>
               </label>
               <input
+                id="assign-table-new-name"
+                name="newCustomerName"
                 type="text"
                 required
                 value={newName}
@@ -542,6 +580,8 @@ export const AssignTableModal: React.FC<AssignTableModalProps> = ({
               <div className="relative">
                 <Phone className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
+                  id="assign-table-new-phone"
+                  name="newCustomerPhone"
                   type="tel"
                   maxLength={10}
                   value={newPhone}

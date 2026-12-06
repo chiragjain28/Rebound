@@ -216,6 +216,10 @@ router.delete('/:id', authenticateToken, async (req, res) => {
       include: { payments: true }
     });
 
+    if (visit && visit.status === 'completed') {
+      return res.status(400).json({ error: 'Cannot remove items from a closed visit' });
+    }
+
     await prisma.order.delete({
       where: { id: orderId }
     });
