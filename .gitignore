@@ -29,3 +29,8 @@ backend/prisma/migrations/.env
 
 # TypeScript
 *.tsbuildinfo
+
+# Production DB Snapshots & Dumps (sensitive customer data)
+snapshots/
+backend/snapshots/
+*.dump

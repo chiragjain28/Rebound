@@ -11,3 +11,5 @@ backend/dist
 *.log
 scratch
 backend/scratch
+snapshots
+backend/snapshots

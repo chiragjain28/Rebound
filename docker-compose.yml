@@ -35,6 +35,8 @@ services:
       DIRECT_URL: postgresql://${POSTGRES_USER:-rebound}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rebound_prod}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       FRONTEND_URL: ${FRONTEND_URL:-https://www.reboundclubs.tech,https://reboundclubs.tech}
+    volumes:
+      - ./snapshots:/app/backend/snapshots
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s

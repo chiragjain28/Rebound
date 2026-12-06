@@ -149,12 +149,29 @@ The repo includes [`docker-compose.yml`](docker-compose.yml), [`backend/Dockerfi
    docker compose up -d
    ```
 
-### Option B: Build Directly on the VPS
+### Option B: Build Directly on the VPS (and Recommended 1-Command Updates)
+First time:
 ```bash
-git clone <YOUR_REPO_URL> /opt/rebound && cd /opt/rebound
+git clone -b Production <YOUR_REPO_URL> /opt/rebound/Rebound && cd /opt/rebound/Rebound
 cp .env.docker.example .env   # edit passwords & JWT_SECRET
 docker compose up -d --build
 ```
+Every future deploy (automatically snapshots **Customer Outstandings**, **Customer table**, **MenuItem table**, plus a full `.dump` into `./snapshots/<timestamp>/` before pulling & rebuilding):
+```bash
+cd /opt/rebound/Rebound
+chmod +x deploy.sh
+./deploy.sh
+```
+*(You can also take a manual snapshot anytime inside Docker: `docker exec rebound-backend node scripts/snapshot_prod.js`.)*
+
+### Final Go-Live Cutover From Old Supabase (`cutover.sh` / `cutover_from_supabase.js`)
+When you are ready to switch the cafe counter from the old Supabase app to the VPS:
+```bash
+cd /opt/rebound/Rebound
+chmod +x cutover.sh
+./cutover.sh
+```
+This takes a read-only screenshot of old Supabase at that exact minute (`supabase_customer_outstandings.csv`, `supabase_customers.csv`, `supabase_menu_items.csv`, `supabase_snapshot_summary.txt`, `supabase_snapshot.json`), syncs everything cleanly into VPS `rebound_prod` (keeping `admin`/`user` logins and any `PS4` tables intact, archiving sessions to `LegacySession`, leaving `Visit` empty), and verifies `Supabase Unpaid Total == VPS Credit Total`.
 
 ### Load Production Data Into the Docker PostgreSQL Container
 Either run the Supabase legacy archive script inside the running backend container:
