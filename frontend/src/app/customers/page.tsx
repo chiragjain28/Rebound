@@ -305,7 +305,11 @@ function CustomerPageContent() {
   const searchParams = useSearchParams();
   const { user } = useAuth();
 
+  const PAGE_SIZE = 50;
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalCustomers, setTotalCustomers] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -314,7 +318,8 @@ function CustomerPageContent() {
   const [customerData, setCustomerData] = useState<Customer360Data | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'today' | 'history' | 'legacy'>('today');
+  const [activeTab, setActiveTab] = useState<'today' | 'visits' | 'history' | 'legacy'>('today');
+  const [visitsHistoryFilter, setVisitsHistoryFilter] = useState<'all' | 'unpaid'>('all');
   const [passbookFilter, setPassbookFilter] = useState<'all' | 'payments' | 'unpaid'>('all');
   const [expandedPassbookIds, setExpandedPassbookIds] = useState<Set<string>>(new Set());
   const [legacySearchTerm, setLegacySearchTerm] = useState('');
@@ -443,14 +448,29 @@ function CustomerPageContent() {
     };
   }, []);
 
-  // Fetch all customers for directory
-  const loadCustomers = async (q = '') => {
+  // Fetch paginated customers for directory (50 per page)
+  const loadCustomers = async (q = '', pageNum = currentPage) => {
     try {
       setLoadingList(true);
       setListError(null);
-      const url = q ? `/customers/search?q=${encodeURIComponent(q)}` : '/customers';
+      const params = new URLSearchParams({
+        page: String(pageNum),
+        limit: String(PAGE_SIZE)
+      });
+      if (q) params.set('q', q);
+      const url = q ? `/customers/search?${params.toString()}` : `/customers?${params.toString()}`;
       const data = await api.get(url);
-      setCustomers(Array.isArray(data) ? data : []);
+      if (data && Array.isArray(data.customers)) {
+        setCustomers(data.customers);
+        setTotalCustomers(Number(data.total) || data.customers.length);
+        setTotalPages(Math.max(1, Number(data.totalPages) || 1));
+        setCurrentPage(Math.max(1, Number(data.page) || pageNum));
+      } else {
+        const arr = Array.isArray(data) ? data : [];
+        setCustomers(arr);
+        setTotalCustomers(arr.length);
+        setTotalPages(1);
+      }
     } catch (err: any) {
       console.error('Failed to load customers:', err.message);
       setListError(err.message || 'Unable to load customers. Please check that the server and database are running.');
@@ -460,8 +480,8 @@ function CustomerPageContent() {
   };
 
   useEffect(() => {
-    loadCustomers(searchQuery.trim());
-  }, [searchQuery]);
+    loadCustomers(searchQuery.trim(), currentPage);
+  }, [searchQuery, currentPage]);
 
   // Read URL query parameter for phone or customer identifier
   useEffect(() => {
@@ -656,7 +676,7 @@ function CustomerPageContent() {
       // Create an active visit for this customer so items can be ordered
       try {
         await api.post('/visits', {
-          staffUsername: user?.username || 'chirag',
+          ...(user?.username ? { staffUsername: user.username } : {}),
           customerId: customerData.customer.id,
           customerName: customerData.customer.name,
           customerPhone: customerData.customer.phone
@@ -829,7 +849,7 @@ function CustomerPageContent() {
 
       if (!targetVisitId) {
         const createdVisit = await api.post('/visits', {
-          staffUsername: user?.username || 'chirag',
+          ...(user?.username ? { staffUsername: user.username } : {}),
           customerId: customerData.customer.id,
           customerName: customerData.customer.name,
           customerPhone: customerData.customer.phone
@@ -908,7 +928,7 @@ function CustomerPageContent() {
     try {
       setStartingNewVisit(true);
       await api.post('/visits', {
-        staffUsername: user?.username || 'chirag',
+        ...(user?.username ? { staffUsername: user.username } : {}),
         customerId: customerData.customer.id,
         customerName: customerData.customer.name,
         customerPhone: customerData.customer.phone
@@ -1735,60 +1755,73 @@ function CustomerPageContent() {
                         Visit History
                       </span>
                       <span className="text-xl font-black text-white mt-1 block font-display">
-                        {customerData.customer.totalVisits} Visits
+                        {(customerData.customer.totalVisits || 0) + (customerData.legacySessions?.length || 0)}{' '}
+                        {(customerData.customer.totalVisits || 0) + (customerData.legacySessions?.length || 0) === 1 ? 'Visit' : 'Visits'}
                       </span>
                     </div>
                     <span className="text-[10px] text-slate-300 font-medium mt-2 block">
-                      {customerData.legacySessions && customerData.legacySessions.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPassbookFilter('all');
-                            setActiveTab('history');
-                          }}
-                          className="text-purple-300 hover:text-purple-200 font-bold cursor-pointer text-left"
-                        >
-                          +{customerData.legacySessions.length} Legacy Sessions in Passbook →
-                        </button>
-                      ) : (
-                        <span>Member since {new Date(customerData.customer.memberSince).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('visits')}
+                        className="text-slate-200 hover:text-white hover:underline font-bold cursor-pointer text-left"
+                      >
+                        View Day-wise History →
+                      </button>
                     </span>
                   </div>
                 </div>
               </div>
 
               {/* View Switcher Tabs & Quick Action Buttons */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-1 flex-wrap">
                   <button
                     onClick={() => setActiveTab('today')}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    className={`h-7 px-2.5 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                       activeTab === 'today'
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
-                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <Clock className="w-3 h-3 shrink-0" />
                     <span>
                       {isViewingToday
                         ? "Today's Activity"
-                        : `Activity on ${formatDisplayDate(selectedDate)}`}
+                        : `Activity (${formatDisplayDate(selectedDate)})`}
                     </span>
                   </button>
 
                   <button
+                    onClick={() => setActiveTab('visits')}
+                    className={`h-7 px-2.5 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      activeTab === 'visits'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    <Calendar className="w-3 h-3 shrink-0" />
+                    <span>Visits History</span>
+                    {((customerData.customer.totalVisits || 0) + (customerData.legacySessions?.length || 0)) > 0 && (
+                      <span className={`px-1.5 py-0 rounded-full text-[9px] font-mono font-bold ${
+                        activeTab === 'visits' ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
+                      }`}>
+                        {(customerData.customer.totalVisits || 0) + (customerData.legacySessions?.length || 0)}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
                     onClick={() => setActiveTab('history')}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    className={`h-7 px-2.5 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                       activeTab === 'history'
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
-                    <Receipt className="w-3.5 h-3.5 shrink-0" />
+                    <Receipt className="w-3 h-3 shrink-0" />
                     <span>Passbook</span>
                     {(customerData.passbook?.length || customerData.customer.totalVisits) > 0 && (
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                      <span className={`px-1.5 py-0 rounded-full text-[9px] font-mono font-bold ${
                         activeTab === 'history' ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
                       }`}>
                         {customerData.passbook?.length ?? customerData.customer.totalVisits}
@@ -1798,16 +1831,16 @@ function CustomerPageContent() {
 
                   <button
                     onClick={() => setActiveTab('legacy')}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    className={`h-7 px-2.5 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                       activeTab === 'legacy'
                         ? 'bg-purple-900 text-white shadow-xs'
                         : 'bg-white border border-purple-200 text-purple-700 hover:bg-purple-50 hover:text-purple-900'
                     }`}
                   >
-                    <FileText className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                    <span>Past Session Archive</span>
+                    <FileText className="w-3 h-3 text-purple-400 shrink-0" />
+                    <span>Past Sessions</span>
                     {customerData.legacySessions && customerData.legacySessions.length > 0 && (
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                      <span className={`px-1.5 py-0 rounded-full text-[9px] font-mono font-bold ${
                         activeTab === 'legacy' ? 'bg-purple-800 text-purple-200' : 'bg-purple-100 text-purple-800'
                       }`}>
                         {customerData.legacySessions.length}
@@ -2698,6 +2731,594 @@ function CustomerPageContent() {
                 </div>
               )}
 
+              {/* TAB 1B: DAY-WISE VISITS HISTORY (ALL VISITS + ARCHIVED SESSIONS GROUPED BY DATE) */}
+              {activeTab === 'visits' && (() => {
+                type ConsolidatedOrderRow = {
+                  key: string;
+                  name: string;
+                  category?: string;
+                  price: number;
+                  quantity: number;
+                  total: number;
+                };
+
+                type TablePlayRow = {
+                  id: string | number;
+                  tableName: string;
+                  gameType: string;
+                  playerCount: number;
+                  startTime: string;
+                  endTime?: string;
+                  cost: number;
+                };
+
+                type PaymentBadge = {
+                  method: string;
+                  amount: number;
+                };
+
+                type UnifiedVisitRow = {
+                  id: string;
+                  isLegacy: boolean;
+                  isQuickSale: boolean;
+                  dateStr: string;
+                  startTime: string;
+                  endTime?: string | null;
+                  status: string;
+                  paymentStatus: string;
+                  totalBill: number;
+                  paidAmount: number;
+                  balanceDue: number;
+                  tablePlays: TablePlayRow[];
+                  consolidatedOrders: ConsolidatedOrderRow[];
+                  totalItemUnits: number;
+                  customAmount: number;
+                  customAmountNote?: string | null;
+                  paymentBadges: PaymentBadge[];
+                };
+
+                const dayBuckets = new Map<
+                  string,
+                  {
+                    dateStr: string;
+                    formattedDate: string;
+                    isToday: boolean;
+                    hasPostCutover: boolean;
+                    totalBill: number;
+                    totalPaid: number;
+                    totalDue: number;
+                    items: UnifiedVisitRow[];
+                  }
+                >();
+
+                const getIstDateKeyFromIso = (iso: string) => {
+                  const d = new Date(iso);
+                  const parts = new Intl.DateTimeFormat('en-CA', {
+                    timeZone: 'Asia/Kolkata',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit'
+                  }).formatToParts(d);
+                  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+                  const m = parts.find((p) => p.type === 'month')?.value || '01';
+                  const day = parts.find((p) => p.type === 'day')?.value || '01';
+                  return `${y}-${m}-${day}`;
+                };
+
+                const formatVisitDayHeading = (dateStr: string) => {
+                  try {
+                    return new Intl.DateTimeFormat('en-IN', {
+                      timeZone: 'Asia/Kolkata',
+                      weekday: 'short',
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric'
+                    }).format(new Date(`${dateStr}T00:00:00+05:30`));
+                  } catch {
+                    return formatDisplayDate(dateStr);
+                  }
+                };
+
+                const formatDurationLabel = (startIso: string, endIso?: string | null) => {
+                  if (!endIso) return null;
+                  const diffMs = new Date(endIso).getTime() - new Date(startIso).getTime();
+                  if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+                  const mins = Math.max(1, Math.round(diffMs / 60000));
+                  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+                };
+
+                const consolidateOrders = (
+                  orders: {
+                    name: string;
+                    category?: string;
+                    price: number;
+                    quantity: number;
+                    total: number;
+                  }[]
+                ): { rows: ConsolidatedOrderRow[]; totalUnits: number } => {
+                  const grouped = new Map<string, ConsolidatedOrderRow>();
+                  let totalUnits = 0;
+                  for (const o of orders || []) {
+                    const qty = Number(o.quantity || 1);
+                    const unitPrice = Number(o.price || 0);
+                    const rowTotal = Number(o.total ?? unitPrice * qty);
+                    totalUnits += qty;
+                    const key = `${(o.name || 'Item').trim().toLowerCase()}__${unitPrice}`;
+                    const existing = grouped.get(key);
+                    if (existing) {
+                      existing.quantity += qty;
+                      existing.total += rowTotal;
+                    } else {
+                      grouped.set(key, {
+                        key,
+                        name: o.name || 'Item',
+                        category: o.category,
+                        price: unitPrice,
+                        quantity: qty,
+                        total: rowTotal
+                      });
+                    }
+                  }
+                  return {
+                    rows: Array.from(grouped.values()).sort((a, b) => b.total - a.total || b.quantity - a.quantity),
+                    totalUnits
+                  };
+                };
+
+                const summarizePayments = (
+                  payments: { amount: number; method?: string | null }[]
+                ): PaymentBadge[] => {
+                  const map = new Map<string, number>();
+                  for (const p of payments || []) {
+                    const amt = Number(p.amount || 0);
+                    if (amt <= 0) continue;
+                    const method = (p.method || 'Cash').toUpperCase();
+                    map.set(method, (map.get(method) || 0) + amt);
+                  }
+                  return Array.from(map.entries()).map(([method, amount]) => ({ method, amount }));
+                };
+
+                for (const d of customerData.timeline || []) {
+                  const bucket = dayBuckets.get(d.date) || {
+                    dateStr: d.date,
+                    formattedDate: formatVisitDayHeading(d.date),
+                    isToday: Boolean(d.isToday || d.date === todayStr),
+                    hasPostCutover: false,
+                    totalBill: 0,
+                    totalPaid: 0,
+                    totalDue: 0,
+                    items: []
+                  };
+                  bucket.hasPostCutover = true;
+                  for (const v of d.visits || []) {
+                    const paid = v.paidAmount || 0;
+                    const bill = v.totalBill || 0;
+                    const due = Math.max(0, v.balanceDue ?? bill - paid);
+                    const { rows: consolidatedOrders, totalUnits } = consolidateOrders(v.orders || []);
+                    bucket.totalBill += bill;
+                    bucket.totalPaid += paid;
+                    bucket.totalDue += due;
+                    bucket.items.push({
+                      id: v.id,
+                      isLegacy: false,
+                      isQuickSale: Boolean(v.id?.startsWith('QS_')),
+                      dateStr: d.date,
+                      startTime: v.startTime,
+                      endTime: v.endTime,
+                      status: v.status,
+                      paymentStatus: v.paymentStatus,
+                      totalBill: bill,
+                      paidAmount: paid,
+                      balanceDue: due,
+                      tablePlays: (v.tablePlays || []).map((tp) => ({
+                        id: tp.id,
+                        tableName: tp.tableName || tp.gameType,
+                        gameType: tp.gameType,
+                        playerCount: tp.playerCount || 1,
+                        startTime: tp.startTime,
+                        endTime: tp.endTime,
+                        cost: tp.endTime ? Number(tp.cost || 0) : getLivePlayCost(tp)
+                      })),
+                      consolidatedOrders,
+                      totalItemUnits: totalUnits,
+                      customAmount: v.customAmount || 0,
+                      customAmountNote: v.customAmountNote,
+                      paymentBadges: summarizePayments(v.payments || [])
+                    });
+                  }
+                  dayBuckets.set(d.date, bucket);
+                }
+
+                for (const ls of customerData.legacySessions || []) {
+                  const dateKey = getIstDateKeyFromIso(ls.startTime);
+                  const bucket = dayBuckets.get(dateKey) || {
+                    dateStr: dateKey,
+                    formattedDate: formatVisitDayHeading(dateKey),
+                    isToday: dateKey === todayStr,
+                    hasPostCutover: false,
+                    totalBill: 0,
+                    totalPaid: 0,
+                    totalDue: 0,
+                    items: []
+                  };
+                  const bill = ls.totalBill || 0;
+                  const paid = ls.paidAmount || 0;
+                  const due = Math.max(0, ls.balanceDue || 0);
+                  const { rows: consolidatedOrders, totalUnits } = consolidateOrders(ls.orders || []);
+                  bucket.totalBill += bill;
+                  bucket.totalPaid += paid;
+                  bucket.totalDue += due;
+                  bucket.items.push({
+                    id: ls.id,
+                    isLegacy: true,
+                    isQuickSale: false,
+                    dateStr: dateKey,
+                    startTime: ls.startTime,
+                    endTime: ls.endTime,
+                    status: ls.status,
+                    paymentStatus: ls.paymentStatus,
+                    totalBill: bill,
+                    paidAmount: paid,
+                    balanceDue: due,
+                    tablePlays: (ls.tablePlays || []).map((tp) => ({
+                      id: tp.id,
+                      tableName: tp.tableName || tp.gameType,
+                      gameType: tp.gameType,
+                      playerCount: tp.playerCount || 1,
+                      startTime: tp.startTime,
+                      endTime: tp.endTime,
+                      cost: Number(tp.cost || 0)
+                    })),
+                    consolidatedOrders,
+                    totalItemUnits: totalUnits,
+                    customAmount: ls.customAmount || 0,
+                    customAmountNote: null,
+                    paymentBadges: summarizePayments(ls.payments || [])
+                  });
+                  dayBuckets.set(dateKey, bucket);
+                }
+
+                const sortedDays = Array.from(dayBuckets.values())
+                  .map((b) => ({
+                    ...b,
+                    items: b.items.sort(
+                      (a, c) => new Date(c.startTime).getTime() - new Date(a.startTime).getTime()
+                    )
+                  }))
+                  .filter((b) => {
+                    if (b.items.length === 0) return false;
+                    if (visitsHistoryFilter === 'unpaid') return b.totalDue > 0.5;
+                    return true;
+                  })
+                  .sort((a, b) => b.dateStr.localeCompare(a.dateStr));
+
+                const totalFilteredVisits = sortedDays.reduce((acc, d) => acc + d.items.length, 0);
+
+                return (
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 font-display flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-slate-500" />
+                          <span>Visits History</span>
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {sortedDays.length} {sortedDays.length === 1 ? 'day' : 'days'} • {totalFilteredVisits}{' '}
+                          {totalFilteredVisits === 1 ? 'visit' : 'visits'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setVisitsHistoryFilter('all')}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            visitsHistoryFilter === 'all'
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          All Days
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisitsHistoryFilter('unpaid')}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            visitsHistoryFilter === 'unpaid'
+                              ? 'bg-rose-700 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          With Pending Due
+                        </button>
+                      </div>
+                    </div>
+
+                    {sortedDays.length === 0 ? (
+                      <div className="bg-white rounded-2xl border border-slate-200 py-14 text-center space-y-1.5">
+                        <Calendar className="w-7 h-7 text-slate-300 mx-auto" />
+                        <p className="text-sm font-bold text-slate-700">
+                          {visitsHistoryFilter === 'unpaid'
+                            ? 'No days with unpaid visit balance'
+                            : 'No visits recorded yet for this customer'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {sortedDays.map((day) => (
+                          <div
+                            key={day.dateStr}
+                            className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs"
+                          >
+                            {/* Day Header Strip */}
+                            <div className="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-extrabold text-slate-900 font-display">
+                                  {day.formattedDate}
+                                </span>
+                                {day.isToday && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    Today
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                                  {day.items.length} {day.items.length === 1 ? 'Visit' : 'Visits'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-3 flex-wrap text-xs font-mono">
+                                <span className="text-slate-600">
+                                  Day Total: <strong className="text-slate-900">₹{Math.round(day.totalBill).toLocaleString('en-IN')}</strong>
+                                </span>
+                                {day.totalPaid > 0 && (
+                                  <span className="text-emerald-700">
+                                    Paid: <strong>₹{Math.round(day.totalPaid).toLocaleString('en-IN')}</strong>
+                                  </span>
+                                )}
+                                {day.totalDue > 0.5 && (
+                                  <span className="text-rose-700 font-bold">
+                                    Due: ₹{Math.round(day.totalDue).toLocaleString('en-IN')}
+                                  </span>
+                                )}
+                                {day.hasPostCutover && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedDate(day.dateStr);
+                                      setActiveTab('today');
+                                    }}
+                                    className="text-[11px] font-sans font-bold text-blue-600 hover:underline flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <span>Open Day</span>
+                                    <ArrowRight className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Individual Structured Visit Cards for this Day */}
+                            <div className="p-3 sm:p-4 space-y-3">
+                              {day.items.map((item, vIdx) => {
+                                const visitNumber = day.items.length - vIdx;
+                                const tStart = new Date(item.startTime).toLocaleTimeString('en-IN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  hour12: true
+                                });
+                                const tEnd = item.endTime
+                                  ? new Date(item.endTime).toLocaleTimeString('en-IN', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      hour12: true
+                                    })
+                                  : null;
+                                const durationLabel = formatDurationLabel(item.startTime, item.endTime);
+                                const isActive = item.status === 'active';
+                                const isPaid = item.balanceDue <= 0.5 && (item.paidAmount > 0 || item.totalBill === 0);
+
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden"
+                                  >
+                                    {/* Visit Card Header */}
+                                    <div className="px-3.5 py-2.5 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-800 font-mono">
+                                          {item.isQuickSale
+                                            ? 'Counter Sale'
+                                            : day.items.length > 1
+                                              ? `Visit #${visitNumber}`
+                                              : 'Visit'}
+                                        </span>
+
+                                        <span className="text-xs font-mono font-bold text-slate-700 flex items-center gap-1">
+                                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                                          <span>
+                                            {tStart}
+                                            {tEnd ? ` – ${tEnd}` : ''}
+                                          </span>
+                                        </span>
+
+                                        {durationLabel && (
+                                          <span className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                            {durationLabel}
+                                          </span>
+                                        )}
+
+                                        <span
+                                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                            isActive
+                                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                              : isPaid
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : item.paidAmount > 0
+                                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                                          }`}
+                                        >
+                                          {isActive
+                                            ? 'Live'
+                                            : isPaid
+                                              ? 'Paid'
+                                              : item.paidAmount > 0
+                                                ? 'Partial'
+                                                : 'Credit'}
+                                        </span>
+
+                                        {item.paymentBadges.map((pb) => (
+                                          <span
+                                            key={pb.method}
+                                            className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200"
+                                          >
+                                            {pb.method} ₹{Math.round(pb.amount).toLocaleString('en-IN')}
+                                          </span>
+                                        ))}
+                                      </div>
+
+                                      <div className="flex items-center gap-3 font-mono text-xs shrink-0">
+                                        <span className="text-slate-500">
+                                          Visit Total:{' '}
+                                          <strong className="font-black text-slate-900 text-sm">
+                                            ₹{Math.round(item.totalBill).toLocaleString('en-IN')}
+                                          </strong>
+                                        </span>
+                                        {item.paidAmount > 0 && item.balanceDue > 0.5 && (
+                                          <span className="text-emerald-700 font-bold text-[11px]">
+                                            Paid ₹{Math.round(item.paidAmount).toLocaleString('en-IN')}
+                                          </span>
+                                        )}
+                                        {item.balanceDue > 0.5 && (
+                                          <span className="text-rose-700 font-bold text-[11px] px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200">
+                                            Due ₹{Math.round(item.balanceDue).toLocaleString('en-IN')}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {/* Visit Breakdown Body: Tables, Consolidated Items, Custom Amount */}
+                                    <div className="p-3 sm:p-3.5 space-y-3">
+                                      {item.tablePlays.length > 0 && (
+                                        <div className="space-y-1.5">
+                                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono flex items-center gap-1.5">
+                                            <Gamepad2 className="w-3 h-3 text-blue-500" />
+                                            <span>Tables Played ({item.tablePlays.length})</span>
+                                          </div>
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            {item.tablePlays.map((tp, tpIdx) => {
+                                              const tpStart = new Date(tp.startTime).toLocaleTimeString('en-IN', {
+                                                hour: '2-digit',
+                                                minute: '2-digit',
+                                                hour12: true
+                                              });
+                                              const tpEnd = tp.endTime
+                                                ? new Date(tp.endTime).toLocaleTimeString('en-IN', {
+                                                    hour: '2-digit',
+                                                    minute: '2-digit',
+                                                    hour12: true
+                                                  })
+                                                : null;
+                                              const tpDur = formatDurationLabel(tp.startTime, tp.endTime);
+
+                                              return (
+                                                <div
+                                                  key={tp.id || tpIdx}
+                                                  className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                                                >
+                                                  <div className="min-w-0">
+                                                    <div className="font-bold text-slate-900 truncate">
+                                                      {tp.tableName}
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-500 font-mono">
+                                                      {tpStart}
+                                                      {tpEnd ? ` – ${tpEnd}` : ' (Running)'}
+                                                      {tpDur ? ` · ${tpDur}` : ''}
+                                                      {tp.playerCount > 1 ? ` · ${tp.playerCount}P` : ''}
+                                                    </div>
+                                                  </div>
+                                                  <span className="font-mono font-bold text-slate-900 shrink-0">
+                                                    ₹{Math.round(tp.cost).toLocaleString('en-IN')}
+                                                  </span>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {item.consolidatedOrders.length > 0 && (
+                                        <div className="space-y-1.5">
+                                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono flex items-center gap-1.5">
+                                            <Coffee className="w-3 h-3 text-amber-500" />
+                                            <span>Items Ordered ({item.totalItemUnits})</span>
+                                          </div>
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                            {item.consolidatedOrders.map((ord) => (
+                                              <div
+                                                key={ord.key}
+                                                className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                                              >
+                                                <div className="min-w-0 flex items-center gap-2">
+                                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-[10px] text-slate-800 shrink-0">
+                                                    {ord.quantity}×
+                                                  </span>
+                                                  <div className="min-w-0">
+                                                    <div className="font-semibold text-slate-900 truncate">
+                                                      {ord.name}
+                                                    </div>
+                                                    {ord.price > 0 && (
+                                                      <div className="text-[10px] text-slate-400 font-mono">
+                                                        ₹{Math.round(ord.price)} each
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                                <span className="font-mono font-bold text-slate-900 shrink-0">
+                                                  ₹{Math.round(ord.total).toLocaleString('en-IN')}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {item.customAmount !== 0 && (
+                                        <div className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <Coins className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                            <span className="font-semibold text-slate-900">Custom Amount</span>
+                                            {item.customAmountNote && (
+                                              <span className="text-[11px] text-slate-500 truncate">
+                                                ({item.customAmountNote})
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span className="font-mono font-bold text-slate-900 shrink-0">
+                                            ₹{Math.round(item.customAmount).toLocaleString('en-IN')}
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {item.tablePlays.length === 0 &&
+                                        item.consolidatedOrders.length === 0 &&
+                                        item.customAmount === 0 && (
+                                          <p className="text-[11px] text-slate-400 italic">
+                                            Direct account / balance adjustment entry
+                                          </p>
+                                        )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* TAB 2: UNIFIED PASSBOOK (EVERY BILL, EVERY PAYMENT + OLD OUTSTANDINGS) */}
               {activeTab === 'history' && (() => {
                 const entries = customerData.passbook || [];
@@ -3330,8 +3951,13 @@ function CustomerPageContent() {
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 font-display">
-                  Customer Directory
+                <h2 className="text-lg font-bold text-slate-900 font-display flex items-center gap-2">
+                  <span>Customer Directory</span>
+                  {!loadingList && (
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                      {totalCustomers}
+                    </span>
+                  )}
                 </h2>
                 <p className="text-xs text-slate-500">
                   Customer profiles, active visits, and billing history
@@ -3347,7 +3973,10 @@ function CustomerPageContent() {
                   type="text"
                   placeholder="Search customer by name or phone number..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
                   className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 font-semibold"
                 />
               </div>
@@ -3549,6 +4178,54 @@ function CustomerPageContent() {
                 </tbody>
               </table>
             </div>
+
+            {/* Pagination Footer (50 per page) */}
+            {!loadingList && !listError && totalCustomers > 0 && (
+              <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <p className="text-slate-500 font-medium">
+                  Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(currentPage * PAGE_SIZE, totalCustomers)} of{' '}
+                  <span className="font-bold text-slate-900">{totalCustomers}</span> customers
+                </p>
+
+                {totalPages > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-700 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Previous
+                    </button>
+
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        onClick={() => setCurrentPage(pageNum)}
+                        className={`min-w-[32px] h-8 px-2 rounded-lg font-bold transition-colors cursor-pointer ${
+                          pageNum === currentPage
+                            ? 'bg-slate-900 text-white'
+                            : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {pageNum}
+                      </button>
+                    ))}
+
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-700 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

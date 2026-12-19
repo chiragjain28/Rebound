@@ -286,7 +286,7 @@ export const AddItemsModal: React.FC<AddItemsModalProps> = ({ onClose, onSuccess
         <div className="flex justify-between items-center p-5 border-b border-slate-100 bg-slate-50 shrink-0">
           <div>
             <h2 className="text-base font-bold text-slate-900 tracking-tight">
-              Menu & Inventory
+              Menu Items
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Add new items or edit names and pricing

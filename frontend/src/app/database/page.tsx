@@ -444,7 +444,7 @@ export default function DatabaseOperationsPage() {
 
     const lanes: string[][] = [
       ['Staff', 'Table', 'MenuItem', 'TableBooking'],
-      ['InventoryItem', 'InventoryTransaction', 'CustomerFeedback'],
+      ['Employee', 'EmployeePayout', 'EmployeeAttendance', 'BusinessExpense', 'CustomerFeedback'],
       ['Customer', 'Visit', 'LegacySession'],
       ['TablePlay', 'Order', 'Payment', 'CreditRecord']
     ];

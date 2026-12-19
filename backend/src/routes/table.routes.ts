@@ -7,6 +7,7 @@ import {
   getTableAssignmentErrorStatus,
   TableAssignmentError
 } from '../utils/tableLock';
+import { resolveValidStaffUsername } from '../utils/staff';
 
 const router = Router();
 
@@ -49,9 +50,9 @@ router.post('/:id/assign', authenticateToken, async (req: any, res) => {
   try {
     const tableId = parseInt(req.params.id);
     const { customerId, customerName, customerPhone, playerCount, startTime, endTime } = req.body;
-    const staffUsername = req.user?.username || 'chirag';
 
     const { customer, visit, tablePlay, updatedTable } = await prisma.$transaction(async (tx) => {
+      const staffUsername = await resolveValidStaffUsername(tx, req.user?.username);
       // 1. Lock the Table row and atomically verify no active TablePlay exists
       const table = await lockTableForAssignment(tx, tableId);
 

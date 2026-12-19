@@ -18,9 +18,11 @@ import creditRoutes from './routes/credit.routes';
 import udharRoutes from './routes/udhar.routes';
 import tableRoutes from './routes/table.routes';
 import customerRoutes from './routes/customer.routes';
-import inventoryRoutes from './routes/inventory.routes';
 import reviewRoutes from './routes/review.routes';
 import databaseRoutes from './routes/database.routes';
+import employeeRoutes from './routes/employee.routes';
+import expenseRoutes from './routes/expense.routes';
+import cigaretteRoutes from './routes/cigarette.routes';
 import { initNightlyAutoCloseJob } from './jobs/nightlyAutoClose';
 import { reconcileAllCustomers } from './services/walletReconciliation.service';
 import { ensureActiveTableUniqueIndex } from './utils/tableLock';
@@ -85,7 +87,7 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 
 // Routes setup
 app.use('/api/auth', authRoutes);
@@ -100,9 +102,11 @@ app.use('/api/credits', creditRoutes);
 app.use('/api/udhar', udharRoutes);
 app.use('/api/tables', tableRoutes);
 app.use('/api/customers', customerRoutes);
-app.use('/api/inventory', inventoryRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/database', databaseRoutes);
+app.use('/api/employees', employeeRoutes);
+app.use('/api/expenses', expenseRoutes);
+app.use('/api/cigarettes', cigaretteRoutes);
 
 // Health check endpoint
 app.get('/health', (req, res) => {

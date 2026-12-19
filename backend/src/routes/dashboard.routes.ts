@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../index';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { getPlayHourlyRate } from '../utils/pricing';
+import { getIstParts, round2 } from '../utils/istDate';
 
 const router = Router();
 
@@ -355,7 +356,16 @@ router.get('/analytics', authenticateToken, requireAdmin, async (req, res) => {
       startOfDay.getTime()
     ));
 
-    const [completedVisits, legacySessions, payments, benchmarkTablePlays, benchmarkLegacySessions] = await Promise.all([
+    // Ensure end-of-day bound for date-only staff payouts on the endDate calendar day
+    const staffPayoutEndDate = new Date(endDate);
+    if (
+      staffPayoutEndDate.getHours() !== 23 ||
+      staffPayoutEndDate.getMinutes() !== 59
+    ) {
+      staffPayoutEndDate.setHours(23, 59, 59, 999);
+    }
+
+    const [completedVisits, legacySessions, payments, benchmarkTablePlays, benchmarkLegacySessions, staffPayouts] = await Promise.all([
       prisma.visit.findMany({
         where: {
           status: 'completed',
@@ -397,6 +407,16 @@ router.get('/analytics', authenticateToken, requireAdmin, async (req, res) => {
           startTime: { gte: benchmarkStart }
         },
         select: { startTime: true, endTime: true, tablePlays: true }
+      }),
+      prisma.employeePayout.findMany({
+        where: {
+          payoutDate: { gte: startDate, lte: staffPayoutEndDate }
+        },
+        include: {
+          employee: {
+            select: { id: true, empCode: true, name: true, roleTitle: true }
+          }
+        }
       })
     ]);
 
@@ -779,6 +799,69 @@ router.get('/analytics', authenticateToken, requireAdmin, async (req, res) => {
     }
     const totalCollected = cash + upi;
 
+    // Aggregate Staff Management expenses (Salary + Advance + Drawer Cash) in selected period
+    let staffSalaryExpense = 0;
+    let staffAdvanceExpense = 0;
+    let staffDrawerCashExpense = 0;
+    const staffExpenseByEmp = new Map<
+      number,
+      {
+        empId: number;
+        empCode: string;
+        name: string;
+        roleTitle: string;
+        salary: number;
+        advance: number;
+        drawerCash: number;
+        total: number;
+        count: number;
+      }
+    >();
+
+    for (const sp of staffPayouts) {
+      const amt = Number(sp.amount) || 0;
+      if (sp.type === 'salary') staffSalaryExpense += amt;
+      else if (sp.type === 'advance') staffAdvanceExpense += amt;
+      else if (sp.type === 'drawer_cash') staffDrawerCashExpense += amt;
+
+      const existing = staffExpenseByEmp.get(sp.empId) || {
+        empId: sp.empId,
+        empCode: sp.employee.empCode,
+        name: sp.employee.name,
+        roleTitle: sp.employee.roleTitle,
+        salary: 0,
+        advance: 0,
+        drawerCash: 0,
+        total: 0,
+        count: 0
+      };
+      if (sp.type === 'salary') existing.salary += amt;
+      else if (sp.type === 'advance') existing.advance += amt;
+      else if (sp.type === 'drawer_cash') existing.drawerCash += amt;
+      existing.total += amt;
+      existing.count++;
+      staffExpenseByEmp.set(sp.empId, existing);
+    }
+
+    const staffExpensesTotal = Math.round((staffSalaryExpense + staffAdvanceExpense + staffDrawerCashExpense) * 100) / 100;
+    const staffExpensesPayload = {
+      total: staffExpensesTotal,
+      salary: Math.round(staffSalaryExpense * 100) / 100,
+      advance: Math.round(staffAdvanceExpense * 100) / 100,
+      drawerCash: Math.round(staffDrawerCashExpense * 100) / 100,
+      entriesCount: staffPayouts.length,
+      netCashAfterStaffExpenses: Math.round((totalCollected - staffExpensesTotal) * 100) / 100,
+      byEmployee: Array.from(staffExpenseByEmp.values())
+        .map((e) => ({
+          ...e,
+          salary: Math.round(e.salary * 100) / 100,
+          advance: Math.round(e.advance * 100) / 100,
+          drawerCash: Math.round(e.drawerCash * 100) / 100,
+          total: Math.round(e.total * 100) / 100
+        }))
+        .sort((a, b) => b.total - a.total)
+    };
+
     // Customer metrics
     const [totalRegistered, newInPeriod] = await Promise.all([
       prisma.customer.count(),
@@ -919,6 +1002,7 @@ router.get('/analytics', authenticateToken, requireAdmin, async (req, res) => {
       topItems,
       topSellingItems: topItems,
       topCustomers,
+      staffExpenses: staffExpensesPayload,
       dailyTrend,
       chartData,
       chartSummary
@@ -926,6 +1010,288 @@ router.get('/analytics', authenticateToken, requireAdmin, async (req, res) => {
   } catch (error: any) {
     console.error('Error in dashboard analytics:', error);
     res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * GET /api/dashboard/floor-history
+ * Chronological feed of today's live floor events (Table starts/stops, Orders, Payments with current outstanding, Credits).
+ * Strictly scoped to today's IST date (00:00–23:59 IST) so yesterday's events disappear automatically the next day.
+ */
+router.get('/floor-history', authenticateToken, async (_req, res) => {
+  try {
+    const todayStr = getIstParts(new Date()).dateStr;
+    const dayStart = new Date(`${todayStr}T00:00:00+05:30`);
+    const dayEnd = new Date(`${todayStr}T23:59:59.999+05:30`);
+
+    const [startedPlays, stoppedPlays, orders, payments, credits] = await Promise.all([
+      prisma.tablePlay.findMany({
+        where: { startTime: { gte: dayStart, lte: dayEnd } },
+        include: {
+          table: { select: { name: true, number: true, gameType: true } },
+          visit: {
+            select: {
+              customer: { select: { name: true, phone: true, currentCreditDue: true } }
+            }
+          }
+        },
+        orderBy: { startTime: 'desc' },
+        take: 150
+      }),
+      prisma.tablePlay.findMany({
+        where: { endTime: { gte: dayStart, lte: dayEnd } },
+        include: {
+          table: { select: { name: true, number: true, gameType: true } },
+          visit: {
+            select: {
+              customer: { select: { name: true, phone: true, currentCreditDue: true } }
+            }
+          }
+        },
+        orderBy: { endTime: 'desc' },
+        take: 150
+      }),
+      prisma.order.findMany({
+        where: { createdAt: { gte: dayStart, lte: dayEnd } },
+        include: {
+          menuItem: { select: { name: true, category: true } },
+          visit: {
+            select: {
+              customer: { select: { name: true, phone: true, currentCreditDue: true } }
+            }
+          }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 200
+      }),
+      prisma.payment.findMany({
+        where: { createdAt: { gte: dayStart, lte: dayEnd } },
+        include: {
+          customer: { select: { name: true, phone: true, currentCreditDue: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 200
+      }),
+      prisma.creditRecord.findMany({
+        where: { createdAt: { gte: dayStart, lte: dayEnd } },
+        include: {
+          customer: { select: { name: true, phone: true, currentCreditDue: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 150
+      })
+    ]);
+
+    type FloorEvent = {
+      id: string;
+      category: 'payment' | 'order' | 'table_start' | 'table_stop' | 'credit';
+      title: string;
+      headline: string;
+      detail: string;
+      amount?: number;
+      outstanding?: number;
+      customerName?: string;
+      customerPhone?: string;
+      timestamp: string;
+    };
+
+    const events: FloorEvent[] = [];
+
+    for (const tp of startedPlays) {
+      const cust = tp.visit?.customer;
+      const custName = cust?.name || 'Customer';
+      const station = formatPlayStationName(tp);
+      events.push({
+        id: `play-start-${tp.id}`,
+        category: 'table_start',
+        title: 'Table Started',
+        headline: `${station} started on ${custName}`,
+        detail: `${tp.playerCount || 1} player${(tp.playerCount || 1) > 1 ? 's' : ''} • By ${tp.createdBy}`,
+        outstanding: round2(cust?.currentCreditDue || 0),
+        customerName: custName,
+        customerPhone: cust?.phone || undefined,
+        timestamp: tp.startTime.toISOString()
+      });
+    }
+
+    for (const tp of stoppedPlays) {
+      if (!tp.endTime) continue;
+      const cust = tp.visit?.customer;
+      const custName = cust?.name || 'Customer';
+      const station = formatPlayStationName(tp);
+      const mins = Math.max(0, Math.round((tp.endTime.getTime() - tp.startTime.getTime()) / 60000));
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      const dur = h > 0 ? `${h}h ${m}m` : `${m}m`;
+      const cost = round2(tp.cost || 0);
+      events.push({
+        id: `play-stop-${tp.id}`,
+        category: 'table_stop',
+        title: 'Table Stopped',
+        headline: `${station} stopped on ${custName}`,
+        detail: `${dur} • Table charge ₹${cost.toLocaleString('en-IN')}`,
+        amount: cost,
+        outstanding: round2(cust?.currentCreditDue || 0),
+        customerName: custName,
+        customerPhone: cust?.phone || undefined,
+        timestamp: tp.endTime.toISOString()
+      });
+    }
+
+    // Group consecutive orders on the same visit placed in a single go (within 10s) into 1 compact notification
+    const ordersChron = [...orders].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    type OrderBatch = {
+      id: number;
+      visitId: string;
+      customerName: string;
+      customerPhone?: string;
+      outstanding: number;
+      createdAt: Date;
+      items: { name: string; qty: number; total: number }[];
+      grandTotal: number;
+    };
+    const orderBatches: OrderBatch[] = [];
+    for (const o of ordersChron) {
+      const cust = o.visit?.customer;
+      const custName = cust?.name || 'Customer';
+      const itemName = o.menuItem?.name || 'Item';
+      const qty = Number(o.quantity) || 1;
+      const lineTotal = round2((Number(o.price) || 0) * qty);
+      const last = orderBatches[orderBatches.length - 1];
+      if (
+        last &&
+        last.visitId === o.visitId &&
+        o.createdAt.getTime() - last.createdAt.getTime() <= 10_000
+      ) {
+        const existingItem = last.items.find((it) => it.name === itemName);
+        if (existingItem) {
+          existingItem.qty += qty;
+          existingItem.total = round2(existingItem.total + lineTotal);
+        } else {
+          last.items.push({ name: itemName, qty, total: lineTotal });
+        }
+        last.grandTotal = round2(last.grandTotal + lineTotal);
+        last.createdAt = o.createdAt;
+      } else {
+        orderBatches.push({
+          id: o.id,
+          visitId: o.visitId,
+          customerName: custName,
+          customerPhone: cust?.phone || undefined,
+          outstanding: round2(cust?.currentCreditDue || 0),
+          createdAt: o.createdAt,
+          items: [{ name: itemName, qty, total: lineTotal }],
+          grandTotal: lineTotal
+        });
+      }
+    }
+
+    for (const batch of orderBatches) {
+      const itemLabels = batch.items.map((it) => (it.qty > 1 ? `${it.qty} × ${it.name}` : it.name));
+      const totalQty = batch.items.reduce((s, it) => s + it.qty, 0);
+      events.push({
+        id: `order-batch-${batch.id}`,
+        category: 'order',
+        title: 'Ordered',
+        headline: `${batch.customerName} ordered ${itemLabels.join(', ')}`,
+        detail: `₹${batch.grandTotal.toLocaleString('en-IN')}${totalQty > 1 ? ` • ${totalQty} items` : ''}`,
+        amount: batch.grandTotal,
+        outstanding: batch.outstanding,
+        customerName: batch.customerName,
+        customerPhone: batch.customerPhone,
+        timestamp: batch.createdAt.toISOString()
+      });
+    }
+
+    let totalCollectedToday = 0;
+    let paymentsCount = 0;
+    const consumedCreditIds = new Set<number>();
+
+    for (const p of payments) {
+      if (p.type === 'transferred_to_advance_balance') continue;
+      const custName = p.customer?.name || 'Customer';
+      const amt = round2(p.amount || 0);
+      const curOutstanding = round2(p.customer?.currentCreditDue || 0);
+      const methodLabel = p.method || 'Cash';
+      const isInternalWallet = p.type === 'advance_deduction' || methodLabel.toLowerCase().includes('advance deposit');
+      if (!isInternalWallet) {
+        totalCollectedToday += amt;
+      }
+      paymentsCount++;
+
+      // Merge a simultaneous partial credit record from the exact same visit checkout into 1 clean event
+      let creditNote = '';
+      if (p.visitId) {
+        const pairedCredit = credits.find(
+          (cr) =>
+            !consumedCreditIds.has(cr.id) &&
+            cr.visitId === p.visitId &&
+            Math.abs(cr.createdAt.getTime() - p.createdAt.getTime()) <= 10_000
+        );
+        if (pairedCredit) {
+          consumedCreditIds.add(pairedCredit.id);
+          creditNote = ` • ₹${round2(pairedCredit.amount || 0).toLocaleString('en-IN')} to credit`;
+        }
+      }
+
+      const title =
+        p.type === 'credit_settlement'
+          ? 'Credit Settled'
+          : p.type === 'advance_deposit'
+            ? 'Advance Paid'
+            : p.type === 'advance_deduction'
+              ? 'Paid from Advance'
+              : 'Bill Paid';
+
+      events.push({
+        id: `payment-${p.id}`,
+        category: 'payment',
+        title,
+        headline: `${custName} paid ₹${amt.toLocaleString('en-IN')}`,
+        detail: `Via ${methodLabel}${creditNote} • Total Outstanding: ₹${curOutstanding.toLocaleString('en-IN')}`,
+        amount: amt,
+        outstanding: curOutstanding,
+        customerName: custName,
+        customerPhone: p.customer?.phone || undefined,
+        timestamp: p.createdAt.toISOString()
+      });
+    }
+
+    for (const cr of credits) {
+      if (consumedCreditIds.has(cr.id)) continue;
+      const custName = cr.customer?.name || 'Customer';
+      const amt = round2(cr.amount || 0);
+      const curOutstanding = round2(cr.customer?.currentCreditDue || 0);
+      events.push({
+        id: `credit-${cr.id}`,
+        category: 'credit',
+        title: 'Credit',
+        headline: `${custName} added ₹${amt.toLocaleString('en-IN')} to credit`,
+        detail: `Total Outstanding: ₹${curOutstanding.toLocaleString('en-IN')}${cr.notes ? ` • ${cr.notes}` : ''}`,
+        amount: amt,
+        outstanding: curOutstanding,
+        customerName: custName,
+        customerPhone: cr.customer?.phone || undefined,
+        timestamp: cr.createdAt.toISOString()
+      });
+    }
+
+    events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    res.json({
+      date: todayStr,
+      summary: {
+        totalEvents: events.length,
+        totalCollectedToday: round2(totalCollectedToday),
+        tablesStartedToday: startedPlays.length,
+        ordersToday: orderBatches.length,
+        paymentsToday: paymentsCount
+      },
+      events
+    });
+  } catch (error: any) {
+    console.error('Error loading today floor history:', error);
+    res.status(500).json({ error: error.message || 'Failed to load floor history' });
   }
 });
 

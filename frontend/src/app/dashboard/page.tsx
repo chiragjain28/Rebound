@@ -38,8 +38,34 @@ import {
   Plus,
   CreditCard,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  History
 } from 'lucide-react';
+
+interface FloorHistoryEvent {
+  id: string;
+  category: 'payment' | 'order' | 'table_start' | 'table_stop' | 'credit';
+  title: string;
+  headline: string;
+  detail: string;
+  amount?: number;
+  outstanding?: number;
+  customerName?: string;
+  customerPhone?: string;
+  timestamp: string;
+}
+
+interface FloorHistoryResponse {
+  date: string;
+  summary: {
+    totalEvents: number;
+    totalCollectedToday: number;
+    tablesStartedToday: number;
+    ordersToday: number;
+    paymentsToday: number;
+  };
+  events: FloorHistoryEvent[];
+}
 
 interface ActivePlayInfo {
   id: number;
@@ -163,6 +189,29 @@ export default function DashboardPage() {
   const [showBookTable, setShowBookTable] = useState(false);
   const [showQuickSale, setShowQuickSale] = useState(false);
   const [showRegisterCustomer, setShowRegisterCustomer] = useState(false);
+  const [showFloorHistory, setShowFloorHistory] = useState(false);
+  const [floorHistory, setFloorHistory] = useState<FloorHistoryResponse | null>(null);
+  const [loadingFloorHistory, setLoadingFloorHistory] = useState(false);
+  const [floorHistoryError, setFloorHistoryError] = useState('');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'payment' | 'order' | 'table' | 'credit'>('all');
+
+  const loadFloorHistory = async () => {
+    try {
+      setLoadingFloorHistory(true);
+      setFloorHistoryError('');
+      const data: FloorHistoryResponse = await api.get('/dashboard/floor-history');
+      setFloorHistory(data);
+    } catch (err: any) {
+      setFloorHistoryError(err.message || 'Failed to load floor history');
+    } finally {
+      setLoadingFloorHistory(false);
+    }
+  };
+
+  const openFloorHistoryModal = () => {
+    setShowFloorHistory(true);
+    loadFloorHistory();
+  };
   const [selectedAssignTable, setSelectedAssignTable] = useState<Table | null>(null);
   const [orderVisitId, setOrderVisitId] = useState<string | null>(null);
   const [tableTargetVisit, setTableTargetVisit] = useState<ActiveVisitInfo | null>(null);
@@ -442,6 +491,18 @@ export default function DashboardPage() {
               >
                 <Calendar className="h-3.5 w-3.5 text-slate-500" />
                 <span>Book Table</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openFloorHistoryModal}
+                aria-label="Floor History"
+                className="relative group inline-flex items-center justify-center p-2 border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl transition-all cursor-pointer active:scale-95"
+              >
+                <History className="h-4 w-4 text-slate-600" />
+                <span className="pointer-events-none hidden group-hover:block absolute right-0 top-full mt-1.5 z-40 whitespace-nowrap px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold shadow-md">
+                  Floor History
+                </span>
               </button>
             </div>
           </div>
@@ -1421,6 +1482,198 @@ export default function DashboardPage() {
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* RIGHT SLIDE-OVER PANEL: TODAY'S FLOOR HISTORY (LIKE NOTIFICATIONS PANEL) */}
+      {showFloorHistory && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            onClick={() => setShowFloorHistory(false)}
+          />
+          <aside className="relative z-10 w-full max-w-md h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col">
+            {/* Panel Header */}
+            <div className="px-4 py-3.5 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <History className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 truncate">Floor History</h3>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono">
+                      Today
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {floorHistory?.date ? `${floorHistory.date} • ` : ''}Clears tomorrow
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={loadFloorHistory}
+                  disabled={loadingFloorHistory}
+                  title="Refresh"
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingFloorHistory ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFloorHistory(false)}
+                  aria-label="Close floor history"
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Filter Bar */}
+            {floorHistory && (
+              <div className="px-4 py-2.5 border-b border-slate-100 bg-white space-y-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { key: 'all', label: `All (${floorHistory.summary.totalEvents})` },
+                      { key: 'payment', label: `Paid (${floorHistory.summary.paymentsToday})` },
+                      { key: 'order', label: `Orders (${floorHistory.summary.ordersToday})` },
+                      { key: 'table', label: `Tables (${floorHistory.summary.tablesStartedToday})` },
+                      { key: 'credit', label: 'Credit' }
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setHistoryFilter(tab.key)}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        historyFilter === tab.key
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-500">Collected today</span>
+                  <span className="font-bold text-emerald-700">
+                    ₹{floorHistory.summary.totalCollectedToday.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Notification Feed */}
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+              {loadingFloorHistory && !floorHistory ? (
+                <div className="py-16 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  <span>Loading today&apos;s activity...</span>
+                </div>
+              ) : floorHistoryError ? (
+                <div className="m-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{floorHistoryError}</span>
+                </div>
+              ) : (() => {
+                const filteredEvents = (floorHistory?.events || []).filter((ev) => {
+                  if (historyFilter === 'all') return true;
+                  if (historyFilter === 'table') return ev.category === 'table_start' || ev.category === 'table_stop';
+                  return ev.category === historyFilter;
+                });
+
+                if (filteredEvents.length === 0) {
+                  return (
+                    <div className="px-6 py-16 text-center space-y-1.5">
+                      <Clock className="w-6 h-6 text-slate-300 mx-auto" />
+                      <p className="text-xs font-bold text-slate-700">No floor activity yet today</p>
+                      <p className="text-[11px] text-slate-500">
+                        Table starts, orders, bill payments, and credit entries from today appear here live.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return filteredEvents.map((ev) => {
+                  const timeStr = new Date(ev.timestamp).toLocaleTimeString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true
+                  });
+
+                  const badgeStyle =
+                    ev.category === 'payment'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : ev.category === 'order'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : ev.category === 'table_start'
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : ev.category === 'table_stop'
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200';
+
+                  const IconComp =
+                    ev.category === 'payment'
+                      ? CheckCircle2
+                      : ev.category === 'order'
+                        ? Coffee
+                        : ev.category === 'table_start'
+                          ? Activity
+                          : ev.category === 'table_stop'
+                            ? StopCircle
+                            : CreditCard;
+
+                  return (
+                    <div
+                      key={ev.id}
+                      className="px-4 py-3 hover:bg-slate-50 transition-colors flex items-start justify-between gap-2.5"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className={`p-1.5 rounded-lg border shrink-0 mt-0.5 ${badgeStyle}`}>
+                          <IconComp className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          {ev.customerPhone ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowFloorHistory(false);
+                                router.push(`/customers?phone=${encodeURIComponent(ev.customerPhone!)}`);
+                              }}
+                              className="text-xs font-bold text-slate-900 hover:underline text-left leading-snug block cursor-pointer"
+                            >
+                              {ev.headline}
+                            </button>
+                          ) : (
+                            <p className="text-xs font-bold text-slate-900 leading-snug">{ev.headline}</p>
+                          )}
+                          <p className="text-[11px] text-slate-500 leading-snug">{ev.detail}</p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 pt-0.5">
+                        <span className="text-[10px] font-mono font-semibold text-slate-400 block">
+                          {timeStr}
+                        </span>
+                        {typeof ev.outstanding === 'number' && ev.outstanding > 0 && (
+                          <span className="text-[10px] font-mono font-bold text-rose-700 block mt-0.5">
+                            Due ₹{ev.outstanding.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </aside>
         </div>
       )}
 

@@ -26,22 +26,19 @@ interface SeedSnapshot {
     category: string;
     isActive: boolean;
   }[];
-  inventoryItems: {
-    name: string;
-    category: string;
-    subCategory: string | null;
-    currentStock: number;
-    unit: string;
-    piecesPerBox: number;
-    minStockAlert: number;
-    costPrice: number | null;
-    sellingPrice: number | null;
-    isActive: boolean;
-    linkedMenuItem: { name: string; category: string } | null;
-  }[];
 }
 
 async function main() {
+  const dbUrl = process.env.DATABASE_URL || '';
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('REFUSED: seed.ts cannot run in production.');
+  }
+  const hostMatch = dbUrl.match(/@([^:/?#]+)/);
+  const host = (hostMatch?.[1] || '').toLowerCase();
+  if (host && host !== 'localhost' && host !== '127.0.0.1') {
+    throw new Error(`REFUSED: seed.ts only targets localhost/127.0.0.1 (got host "${host}").`);
+  }
+
   console.log('Seeding database...');
   console.log('Target DB URL:', process.env.DATABASE_URL?.split('@')[1] || 'default');
 
@@ -119,55 +116,6 @@ async function main() {
     }
   }
   console.log(`Menu items seeded (${snapshot.menuItems.length} items).`);
-
-  // 4. Seed Inventory Items & link to corresponding MenuItem
-  for (const inv of snapshot.inventoryItems) {
-    const linkedMenuId = inv.linkedMenuItem
-      ? menuMap.get(`${inv.linkedMenuItem.category}::${inv.linkedMenuItem.name}`) ?? null
-      : null;
-
-    const existing = await prisma.inventoryItem.findFirst({
-      where: {
-        OR: [
-          ...(linkedMenuId ? [{ menuItemId: linkedMenuId }] : []),
-          { name: inv.name, category: inv.category }
-        ]
-      }
-    });
-
-    if (existing) {
-      await prisma.inventoryItem.update({
-        where: { id: existing.id },
-        data: {
-          subCategory: inv.subCategory,
-          unit: inv.unit,
-          piecesPerBox: inv.piecesPerBox,
-          minStockAlert: inv.minStockAlert,
-          costPrice: inv.costPrice,
-          sellingPrice: inv.sellingPrice,
-          isActive: inv.isActive,
-          menuItemId: linkedMenuId
-        }
-      });
-    } else {
-      await prisma.inventoryItem.create({
-        data: {
-          name: inv.name,
-          category: inv.category,
-          subCategory: inv.subCategory,
-          currentStock: inv.currentStock,
-          unit: inv.unit,
-          piecesPerBox: inv.piecesPerBox,
-          minStockAlert: inv.minStockAlert,
-          costPrice: inv.costPrice,
-          sellingPrice: inv.sellingPrice,
-          isActive: inv.isActive,
-          menuItemId: linkedMenuId
-        }
-      });
-    }
-  }
-  console.log(`Inventory items seeded (${snapshot.inventoryItems.length} items).`);
 
   console.log('Seeding complete successfully.');
 }

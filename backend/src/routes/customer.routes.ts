@@ -35,10 +35,26 @@ async function handleCustomerSearch(req: any, res: any) {
       };
     }
 
+    if (req.query.page !== undefined) {
+      const pageSize = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+      const requestedPage = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+      const total = await prisma.customer.count({ where: whereClause });
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const page = Math.min(requestedPage, totalPages);
+
+      const customers = await prisma.customer.findMany({
+        where: whereClause,
+        orderBy: { name: 'asc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize
+      });
+
+      return res.json({ customers, total, page, pageSize, totalPages });
+    }
+
     const customers = await prisma.customer.findMany({
       where: whereClause,
-      orderBy: { name: 'asc' },
-      take: 50
+      orderBy: { name: 'asc' }
     });
 
     res.json(customers);

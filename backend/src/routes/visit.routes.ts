@@ -11,6 +11,8 @@ import {
   getTableAssignmentErrorStatus,
   TableAssignmentError
 } from '../utils/tableLock';
+import { resolveValidStaffUsername } from '../utils/staff';
+import { adjustCigaretteStockForOrderItems } from '../utils/cigaretteStock';
 
 const router = Router();
 
@@ -25,13 +27,13 @@ const GAME_RATES: Record<string, number> = {
 // 1. Create / Start a new visit
 router.post('/', authenticateToken, async (req: any, res) => {
   const { staffUsername, customerId, customerName, customerPhone, advanceAmount, advanceMethod } = req.body;
-  const staff = staffUsername || req.user?.username || 'chirag';
 
   if (!customerId && !customerName && !customerPhone) {
     return res.status(400).json({ error: 'Customer information (ID, name, or phone) is required' });
   }
 
   try {
+    const staff = await resolveValidStaffUsername(prisma, req.user?.username, staffUsername);
     let customer: any = null;
 
     // Resolve or create customer
@@ -314,12 +316,12 @@ router.get('/:id', authenticateToken, async (req, res) => {
 router.post('/:id/table/start', authenticateToken, async (req: any, res) => {
   const visitId = req.params.id;
   const { tableId, gameType, playerCount, startTime, endTime } = req.body;
-  const staffUsername = req.user?.username || 'chirag';
 
   try {
     const parsedTableId = tableId ? parseInt(tableId) : null;
 
     const { tablePlay, updatedTable } = await prisma.$transaction(async (tx) => {
+      const staffUsername = await resolveValidStaffUsername(tx, req.user?.username);
       const visit = await tx.visit.findUnique({
         where: { id: visitId }
       });
@@ -623,13 +625,13 @@ async function getOrCreateActiveVisit(tx: any, customerId: number, staffUsername
 router.post('/table-play/:playId/transfer', authenticateToken, async (req: any, res) => {
   const playId = parseInt(req.params.playId);
   const { targetCustomerId } = req.body;
-  const staffUsername = req.user?.username || 'chirag';
 
   if (!targetCustomerId || isNaN(parseInt(targetCustomerId))) {
     return res.status(400).json({ error: 'Valid target customer ID is required' });
   }
 
   try {
+    const staffUsername = await resolveValidStaffUsername(prisma, req.user?.username);
     const play = await prisma.tablePlay.findUnique({
       where: { id: playId },
       include: {
@@ -694,13 +696,13 @@ router.post('/table-play/:playId/transfer', authenticateToken, async (req: any, 
 router.post('/table-play/:playId/split', authenticateToken, async (req: any, res) => {
   const playId = parseInt(req.params.playId);
   const { splits } = req.body;
-  const staffUsername = req.user?.username || 'chirag';
 
   if (!Array.isArray(splits) || splits.length < 2) {
     return res.status(400).json({ error: 'At least 2 players are required to split a table play' });
   }
 
   try {
+    const staffUsername = await resolveValidStaffUsername(prisma, req.user?.username);
     const play = await prisma.tablePlay.findUnique({
       where: { id: playId },
       include: {
@@ -1507,13 +1509,13 @@ router.post('/:id/mark-loss', authenticateToken, async (req, res) => {
 // 9. Quick Sale (Direct cafe counter sale)
 router.post('/quick-sale', authenticateToken, async (req: any, res) => {
   const { customerName, customerPhone, items, paymentMethod, staffUsername } = req.body;
-  const staff = staffUsername || req.user?.username || 'chirag';
 
   if (!items || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Order items are required' });
   }
 
   try {
+    const staff = await resolveValidStaffUsername(prisma, req.user?.username, staffUsername);
     // 1. Resolve customer
     let customer: any = null;
     if (customerPhone && customerPhone.trim().length >= 10) {
@@ -1604,36 +1606,19 @@ router.post('/quick-sale', authenticateToken, async (req: any, res) => {
     });
     await recalculateCustomerStats(customer.id);
 
-    // Auto-deduct inventory stock for quick-order items
     try {
-      for (const item of items) {
-        const mId = parseInt(item.menuItemId);
-        const qty = parseInt(item.quantity) || 1;
-        const invItem = await prisma.inventoryItem.findUnique({
-          where: { menuItemId: mId }
-        });
-        if (invItem && qty > 0) {
-          const newStock = Math.max(0, invItem.currentStock - qty);
-          await prisma.inventoryItem.update({
-            where: { id: invItem.id },
-            data: { currentStock: newStock }
-          });
-          await prisma.inventoryTransaction.create({
-            data: {
-              itemId: invItem.id,
-              type: 'SALE',
-              quantity: -qty,
-              piecesPerBox: invItem.piecesPerBox,
-              stockBefore: invItem.currentStock,
-              stockAfter: newStock,
-              notes: `Quick Sale Order for Visit ${visitId}`,
-              staffUsername: staff.toLowerCase()
-            }
-          });
-        }
-      }
-    } catch (invErr) {
-      console.error('Failed to deduct inventory for quick-order:', invErr);
+      await adjustCigaretteStockForOrderItems(
+        prisma,
+        items.map((item: any) => ({
+          menuItemId: parseInt(item.menuItemId, 10),
+          quantity: parseInt(item.quantity, 10) || 1
+        })),
+        'SALE',
+        staff.toLowerCase(),
+        `Quick Sale (${visitId})`
+      );
+    } catch (cigErr) {
+      console.error('Failed to deduct cigarette stock for quick sale:', cigErr);
     }
 
     const responsePayload = {

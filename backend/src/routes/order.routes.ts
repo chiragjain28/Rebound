@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { prisma } from '../index';
 import { authenticateToken } from '../middleware/auth';
 import { broadcast } from '../websocket';
+import { resolveValidStaffUsername } from '../utils/staff';
+import { adjustCigaretteStockForOrderItems } from '../utils/cigaretteStock';
 
 const router = Router();
 
@@ -42,13 +44,13 @@ router.post('/', authenticateToken, async (req: any, res) => {
         const timestamp = `${pad(now.getDate())}${pad(now.getMonth() + 1)}${now.getFullYear()}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
         const cleanSlug = customer.name.toLowerCase().replace(/[^a-z0-9]/g, '');
         const newVisitId = `${timestamp}_${cleanSlug}`;
-        const staffUsername = req.user?.username || 'chirag';
+        const staffUsername = await resolveValidStaffUsername(prisma, req.user?.username);
 
         activeVisit = await prisma.visit.create({
           data: {
             id: newVisitId,
             customerId: customer.id,
-            staffUsername: staffUsername.toLowerCase(),
+            staffUsername,
             startTime: now,
             status: 'active'
           }
@@ -115,33 +117,16 @@ router.post('/', authenticateToken, async (req: any, res) => {
         }),
       });
 
-      // Auto-deduct inventory for ordered items
-      for (const item of itemsToProcess) {
-        const mId = parseInt(item.menuItemId.toString());
-        const deductQty = parseInt(item.quantity.toString());
-        const invItem = await tx.inventoryItem.findUnique({
-          where: { menuItemId: mId }
-        });
-        if (invItem && deductQty > 0) {
-          const newStock = Math.max(0, invItem.currentStock - deductQty);
-          await tx.inventoryItem.update({
-            where: { id: invItem.id },
-            data: { currentStock: newStock }
-          });
-          await tx.inventoryTransaction.create({
-            data: {
-              itemId: invItem.id,
-              type: 'SALE',
-              quantity: -deductQty,
-              piecesPerBox: invItem.piecesPerBox,
-              stockBefore: invItem.currentStock,
-              stockAfter: newStock,
-              notes: `POS Order for Visit ${visitId}`,
-              staffUsername: req.user?.username || 'staff'
-            }
-          });
-        }
-      }
+      await adjustCigaretteStockForOrderItems(
+        tx,
+        itemsToProcess.map((item) => ({
+          menuItemId: parseInt(item.menuItemId.toString()),
+          quantity: parseInt(item.quantity.toString())
+        })),
+        'SALE',
+        req.user?.username || 'staff',
+        `POS Order (Visit ${visitId})`
+      );
 
       const orders = await tx.order.findMany({
         where: {
@@ -224,32 +209,16 @@ router.delete('/:id', authenticateToken, async (req, res) => {
       where: { id: orderId }
     });
 
-    // Restore inventory stock on order cancellation
     try {
-      const invItem = await prisma.inventoryItem.findUnique({
-        where: { menuItemId: order.menuItemId }
-      });
-      if (invItem && order.quantity > 0) {
-        const newStock = invItem.currentStock + order.quantity;
-        await prisma.inventoryItem.update({
-          where: { id: invItem.id },
-          data: { currentStock: newStock }
-        });
-        await prisma.inventoryTransaction.create({
-          data: {
-            itemId: invItem.id,
-            type: 'RETURN',
-            quantity: order.quantity,
-            piecesPerBox: invItem.piecesPerBox,
-            stockBefore: invItem.currentStock,
-            stockAfter: newStock,
-            notes: `Cancelled order #${orderId} for Visit ${order.visitId}`,
-            staffUsername: (req as any).user?.username || 'staff'
-          }
-        });
-      }
-    } catch (invErr) {
-      console.error('Failed to restore inventory stock on order deletion:', invErr);
+      await adjustCigaretteStockForOrderItems(
+        prisma,
+        [{ menuItemId: order.menuItemId, quantity: order.quantity }],
+        'RETURN',
+        (req as any).user?.username || 'staff',
+        `Cancelled order #${orderId} (Visit ${order.visitId})`
+      );
+    } catch (cigErr) {
+      console.error('Failed to restore cigarette stock on order cancellation:', cigErr);
     }
 
     if (visit) {

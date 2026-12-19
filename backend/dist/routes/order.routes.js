@@ -4,6 +4,8 @@ const express_1 = require("express");
 const index_1 = require("../index");
 const auth_1 = require("../middleware/auth");
 const websocket_1 = require("../websocket");
+const staff_1 = require("../utils/staff");
+const cigaretteStock_1 = require("../utils/cigaretteStock");
 const router = (0, express_1.Router)();
 // Add order(s) to visit (supports both single item and bulk array of items, with customer-centric auto-visit resolution)
 router.post('/', auth_1.authenticateToken, async (req, res) => {
@@ -38,12 +40,12 @@ router.post('/', auth_1.authenticateToken, async (req, res) => {
                 const timestamp = `${pad(now.getDate())}${pad(now.getMonth() + 1)}${now.getFullYear()}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
                 const cleanSlug = customer.name.toLowerCase().replace(/[^a-z0-9]/g, '');
                 const newVisitId = `${timestamp}_${cleanSlug}`;
-                const staffUsername = req.user?.username || 'chirag';
+                const staffUsername = await (0, staff_1.resolveValidStaffUsername)(index_1.prisma, req.user?.username);
                 activeVisit = await index_1.prisma.visit.create({
                     data: {
                         id: newVisitId,
                         customerId: customer.id,
-                        staffUsername: staffUsername.toLowerCase(),
+                        staffUsername,
                         startTime: now,
                         status: 'active'
                     }
@@ -99,33 +101,10 @@ router.post('/', auth_1.authenticateToken, async (req, res) => {
                     };
                 }),
             });
-            // Auto-deduct inventory for ordered items
-            for (const item of itemsToProcess) {
-                const mId = parseInt(item.menuItemId.toString());
-                const deductQty = parseInt(item.quantity.toString());
-                const invItem = await tx.inventoryItem.findUnique({
-                    where: { menuItemId: mId }
-                });
-                if (invItem && deductQty > 0) {
-                    const newStock = Math.max(0, invItem.currentStock - deductQty);
-                    await tx.inventoryItem.update({
-                        where: { id: invItem.id },
-                        data: { currentStock: newStock }
-                    });
-                    await tx.inventoryTransaction.create({
-                        data: {
-                            itemId: invItem.id,
-                            type: 'SALE',
-                            quantity: -deductQty,
-                            piecesPerBox: invItem.piecesPerBox,
-                            stockBefore: invItem.currentStock,
-                            stockAfter: newStock,
-                            notes: `POS Order for Visit ${visitId}`,
-                            staffUsername: req.user?.username || 'staff'
-                        }
-                    });
-                }
-            }
+            await (0, cigaretteStock_1.adjustCigaretteStockForOrderItems)(tx, itemsToProcess.map((item) => ({
+                menuItemId: parseInt(item.menuItemId.toString()),
+                quantity: parseInt(item.quantity.toString())
+            })), 'SALE', req.user?.username || 'staff', `POS Order (Visit ${visitId})`);
             const orders = await tx.order.findMany({
                 where: {
                     visitId,
@@ -143,7 +122,9 @@ router.post('/', auth_1.authenticateToken, async (req, res) => {
             if (updatedVisit) {
                 const itemsTotal = updatedVisit.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
                 const visitTotal = Math.max(0, itemsTotal + updatedVisit.tablesTotal + updatedVisit.customAmount);
-                const paidAmount = updatedVisit.payments.reduce((sum, p) => sum + p.amount, 0);
+                const paidAmount = updatedVisit.payments
+                    .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+                    .reduce((sum, p) => sum + p.amount, 0);
                 const balanceDue = Math.max(0, visitTotal - paidAmount);
                 let paymentStatus = updatedVisit.paymentStatus;
                 if (updatedVisit.status === 'completed') {
@@ -190,36 +171,17 @@ router.delete('/:id', auth_1.authenticateToken, async (req, res) => {
             where: { id: order.visitId },
             include: { payments: true }
         });
+        if (visit && visit.status === 'completed') {
+            return res.status(400).json({ error: 'Cannot remove items from a closed visit' });
+        }
         await index_1.prisma.order.delete({
             where: { id: orderId }
         });
-        // Restore inventory stock on order cancellation
         try {
-            const invItem = await index_1.prisma.inventoryItem.findUnique({
-                where: { menuItemId: order.menuItemId }
-            });
-            if (invItem && order.quantity > 0) {
-                const newStock = invItem.currentStock + order.quantity;
-                await index_1.prisma.inventoryItem.update({
-                    where: { id: invItem.id },
-                    data: { currentStock: newStock }
-                });
-                await index_1.prisma.inventoryTransaction.create({
-                    data: {
-                        itemId: invItem.id,
-                        type: 'RETURN',
-                        quantity: order.quantity,
-                        piecesPerBox: invItem.piecesPerBox,
-                        stockBefore: invItem.currentStock,
-                        stockAfter: newStock,
-                        notes: `Cancelled order #${orderId} for Visit ${order.visitId}`,
-                        staffUsername: req.user?.username || 'staff'
-                    }
-                });
-            }
+            await (0, cigaretteStock_1.adjustCigaretteStockForOrderItems)(index_1.prisma, [{ menuItemId: order.menuItemId, quantity: order.quantity }], 'RETURN', req.user?.username || 'staff', `Cancelled order #${orderId} (Visit ${order.visitId})`);
         }
-        catch (invErr) {
-            console.error('Failed to restore inventory stock on order deletion:', invErr);
+        catch (cigErr) {
+            console.error('Failed to restore cigarette stock on order cancellation:', cigErr);
         }
         if (visit) {
             const remainingOrders = await index_1.prisma.order.findMany({
@@ -227,7 +189,9 @@ router.delete('/:id', auth_1.authenticateToken, async (req, res) => {
             });
             const newItemsTotal = remainingOrders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
             const newVisitTotal = Math.max(0, newItemsTotal + visit.tablesTotal + visit.customAmount);
-            const paidAmount = visit.payments.reduce((sum, p) => sum + p.amount, 0);
+            const paidAmount = visit.payments
+                .filter(p => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+                .reduce((sum, p) => sum + p.amount, 0);
             const balanceDue = Math.max(0, newVisitTotal - paidAmount);
             let paymentStatus = visit.paymentStatus;
             if (visit.status === 'completed') {

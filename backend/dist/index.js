@@ -23,9 +23,14 @@ const credit_routes_1 = __importDefault(require("./routes/credit.routes"));
 const udhar_routes_1 = __importDefault(require("./routes/udhar.routes"));
 const table_routes_1 = __importDefault(require("./routes/table.routes"));
 const customer_routes_1 = __importDefault(require("./routes/customer.routes"));
-const inventory_routes_1 = __importDefault(require("./routes/inventory.routes"));
 const review_routes_1 = __importDefault(require("./routes/review.routes"));
+const database_routes_1 = __importDefault(require("./routes/database.routes"));
+const employee_routes_1 = __importDefault(require("./routes/employee.routes"));
+const expense_routes_1 = __importDefault(require("./routes/expense.routes"));
+const cigarette_routes_1 = __importDefault(require("./routes/cigarette.routes"));
 const nightlyAutoClose_1 = require("./jobs/nightlyAutoClose");
+const walletReconciliation_service_1 = require("./services/walletReconciliation.service");
+const tableLock_1 = require("./utils/tableLock");
 // Load .env.local first (dev overrides), then fallback to .env (prod defaults)
 dotenv_1.default.config({ path: '.env.local', override: true });
 if (process.env.DATABASE_URL?.includes('<your-dev-project>')) {
@@ -50,11 +55,19 @@ exports.prisma = prismaClient.$extends({
         },
     },
 });
-// CORS — allow frontend origin from env var (set on Render)
+// CORS — allow frontend origins from env var (comma-separated) + production domain
+const envOrigins = (process.env.FRONTEND_URL || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 const allowedOrigins = [
-    'https://rebound-taupe-theta.vercel.app', // production frontend
-    process.env.FRONTEND_URL, // from Render env var
-].filter(Boolean);
+    'https://www.reboundclubs.tech',
+    'https://reboundclubs.tech',
+    'https://www.reboundclubs.in',
+    'https://reboundclubs.in',
+    'https://rebound-taupe-theta.vercel.app',
+    ...envOrigins,
+];
 app.use((0, cors_1.default)({
     origin: (origin, callback) => {
         // Allow requests with no origin (mobile apps, curl, etc.)
@@ -73,7 +86,7 @@ app.use((0, cors_1.default)({
     },
     credentials: true,
 }));
-app.use(express_1.default.json());
+app.use(express_1.default.json({ limit: '5mb' }));
 // Routes setup
 app.use('/api/auth', auth_routes_1.default);
 app.use('/api/dashboard', dashboard_routes_1.default);
@@ -87,8 +100,11 @@ app.use('/api/credits', credit_routes_1.default);
 app.use('/api/udhar', udhar_routes_1.default);
 app.use('/api/tables', table_routes_1.default);
 app.use('/api/customers', customer_routes_1.default);
-app.use('/api/inventory', inventory_routes_1.default);
 app.use('/api/reviews', review_routes_1.default);
+app.use('/api/database', database_routes_1.default);
+app.use('/api/employees', employee_routes_1.default);
+app.use('/api/expenses', expense_routes_1.default);
+app.use('/api/cigarettes', cigarette_routes_1.default);
 // Health check endpoint
 app.get('/health', (req, res) => {
     res.json({ status: 'healthy', time: new Date() });
@@ -101,6 +117,8 @@ server.listen(port, async () => {
         await exports.prisma.$queryRaw `SELECT 1`;
         console.log('[DB] Local PostgreSQL connected successfully.');
         (0, nightlyAutoClose_1.initNightlyAutoCloseJob)();
+        await (0, walletReconciliation_service_1.reconcileAllCustomers)();
+        await (0, tableLock_1.ensureActiveTableUniqueIndex)(exports.prisma);
     }
     catch (err) {
         console.warn('[DB] Warning: Cannot reach database server (' + (err.message || err) + ').');

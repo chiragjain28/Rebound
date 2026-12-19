@@ -84,52 +84,24 @@ From the project root (`Rebound`):
 | `npm run dev:backend` | Start PostgreSQL + backend API (`http://localhost:3001`) |
 | `npm run dev:frontend` | Start frontend app (`http://localhost:3000`) |
 
-### Reset Local Transactional Data (Keep Logins, Tables, Menu & Inventory)
-From `backend`:
+### Reset Local Transactional Data
+Sync a fresh copy from your local snapshot or re-sync production (read-only on VPS) into your local Windows database (`rebound_local`):
 ```powershell
-node clear_db.js
+npm run db:sync-prod
 ```
-This truncates `Customer`, `Visit`, `TablePlay`, `Order`, `Payment`, `CreditRecord`, `TableBooking`, `LegacySession`, `InventoryTransaction`, and `CustomerFeedback`, resets all floor tables to `available`, and preserves `Staff`, `Table`, `MenuItem`, and `InventoryItem` (verified strictly against `localhost` / `rebound_local`).
 
 ---
 
-## Sync Production Snapshot (Supabase) to Local DB
+## Sync Live Production Data (VPS) to Local Windows DB *(Read-Only on VPS)*
 
-The repository includes two read-only snapshot scripts in [`backend/scripts/`](backend/scripts/) that pull the current live data from production Supabase (`SOURCE_DB_URL`) and replicate it into your local PostgreSQL database (`rebound_local` on `localhost:5432`). Neither script writes to production Supabase.
+To pull an exact copy of your live VPS PostgreSQL (`rebound_prod` — customers, balances, updated menu, tables, and sessions) into your local Windows PostgreSQL (`rebound_local` on `localhost:5432`) for safe feature testing:
 
-> **Important:** Run **only ONE** of the two options below — both truncate local transactional tables first, so running the second overwrites the first.
-
-### Prerequisite
-Make sure local PostgreSQL is running (and schema is synced if this is a fresh DB):
 ```powershell
 # From project root (Rebound)
-npm run db:start
-npm run db:push
+npm run db:sync-prod
 ```
 
-### Option 1 (Recommended): Archive Prod Sessions into `LegacySession` (`migrate_to_legacy_archive.js`)
-Replaces your local database with an exact copy of production Supabase (`Staff`, `Table`, `MenuItem`, `Customer`, `Payment`, and `Udhar` → `CreditRecord`), keeps the active **`Visit`** table completely blank for new visits, and archives all live Supabase `Session` records (with itemized `orders`, `tablePlays`, and `payments`) into **`LegacySession`**.
-
-From the project root (`Rebound`):
-```powershell
-cd backend
-node scripts/migrate_to_legacy_archive.js
-# Optional local-only extras afterward:
-# node scripts/sync_inventory.js   # Re-generate InventoryItem rows from imported MenuItem
-# node scripts/upsert_admin.js     # Add local admin (admin / admin123) if needed
-```
-
-### Option 2: Load Prod Sessions into Active `Visit` Table (`migrate_supabase_to_new_schema.js`)
-Only use this if you want historical Supabase `Session` rows placed directly into **`Visit`** instead of `LegacySession`. It truncates `Staff` and `MenuItem CASCADE` before importing production rows, validates 11 integrity checks inside a transaction, and does not populate `LegacySession`.
-
-From `backend`:
-```powershell
-node scripts/migrate_supabase_to_new_schema.js
-node scripts/sync_inventory.js   # Optional: re-generate InventoryItem rows from imported MenuItem
-node scripts/upsert_admin.js     # Optional: add local admin (admin / admin123)
-```
-
-> **Note:** You can override source or target connection strings via `SOURCE_DB_URL` and `TARGET_DB_URL` (or `DATABASE_URL`) environment variables; by default `TARGET_DB_URL` uses `postgresql://postgres:postgres@localhost:5432/rebound_local`.
+This runs a read-only `pg_dump` export from VPS into a temporary file, downloads it via `scp`, and restores strictly into local `localhost:5432/rebound_local`. It never modifies the VPS database.
 
 ---
 
@@ -156,32 +128,13 @@ git clone -b Production <YOUR_REPO_URL> /opt/rebound/Rebound && cd /opt/rebound/
 cp .env.docker.example .env   # edit passwords & JWT_SECRET
 docker compose up -d --build
 ```
-Every future deploy (automatically snapshots **Customer Outstandings**, **Customer table**, **MenuItem table**, plus a full `.dump` into `./snapshots/<timestamp>/` before pulling & rebuilding):
+Every future code deploy (takes a read-only pre-deploy snapshot of **Customer Outstandings**, **Customer table**, **MenuItem table**, plus a full `.dump` into `./snapshots/<timestamp>/` before pulling & rebuilding containers — zero row edits):
 ```bash
 cd /opt/rebound/Rebound
 chmod +x deploy.sh
 ./deploy.sh
 ```
-*(You can also take a manual snapshot anytime inside Docker: `docker exec rebound-backend node scripts/snapshot_prod.js`.)*
-
-### Final Go-Live Cutover From Old Supabase (`cutover.sh` / `cutover_from_supabase.js`)
-When you are ready to switch the cafe counter from the old Supabase app to the VPS:
-```bash
-cd /opt/rebound/Rebound
-chmod +x cutover.sh
-./cutover.sh
-```
-This takes a read-only screenshot of old Supabase at that exact minute (`supabase_customer_outstandings.csv`, `supabase_customers.csv`, `supabase_menu_items.csv`, `supabase_snapshot_summary.txt`, `supabase_snapshot.json`), syncs everything cleanly into VPS `rebound_prod` (keeping `admin`/`user` logins and any `PS4` tables intact, archiving sessions to `LegacySession`, leaving `Visit` empty), and verifies `Supabase Unpaid Total == VPS Credit Total`.
-
-### Load Production Data Into the Docker PostgreSQL Container
-Either run the Supabase legacy archive script inside the running backend container:
-```bash
-docker exec -it rebound-backend node scripts/migrate_to_legacy_archive.js
-```
-Or restore a `pg_dump` file from your local database:
-```bash
-docker exec -i rebound-postgres pg_restore -U rebound -d rebound_prod --clean --if-exists --no-owner --no-acl < rebound_prod.dump
-```
+*(You can also take a manual read-only snapshot anytime inside Docker: `docker exec rebound-backend node scripts/snapshot_prod.js`.)*
 
 ---
 

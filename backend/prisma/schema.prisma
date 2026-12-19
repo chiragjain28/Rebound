@@ -32,13 +32,14 @@ model Table {
 }
 
 model MenuItem {
-  id            Int            @id @default(autoincrement())
-  name          String
-  price         Float
-  category      String         // Cafe, Cold Drinks, Cigarettes
-  isActive      Boolean        @default(true) // Active item in current menu; false if soft-deleted
-  orders        Order[]
-  inventoryItem InventoryItem?
+  id             Int             @id @default(autoincrement())
+  name           String
+  price          Float
+  category       String          // Cafe, Cold Drinks, Cigarettes
+  isActive       Boolean         @default(true) // Active item in current menu; false if soft-deleted
+  orders         Order[]
+  inventoryItem  InventoryItem?
+  cigaretteStock CigaretteStock?
 }
 
 model Customer {
@@ -203,6 +204,28 @@ model LegacySession {
   @@index([startTime])
 }
 
+model CustomerFeedback {
+  id               Int      @id @default(autoincrement())
+  customerName     String?
+  customerPhone    String?
+  customerEmail    String?
+  ratingOverall    Int      // 1-5
+  ratingTables     Int?     // 1-5
+  ratingVibe       Int?     // 1-5
+  ratingFood       Int?     // 1-5
+  ratingStaff      Int?     // 1-5
+  tags             String?  // Comma-separated badges/tags
+  sentiment        String   // "positive" | "negative" | "neutral"
+  generatedReview  String?  @db.Text
+  privateFeedback  String?  @db.Text // If negative rating, complaint message
+  postedToGoogle   Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  @@index([customerPhone])
+  @@index([sentiment])
+  @@index([createdAt])
+}
+
 model InventoryItem {
   id            Int                    @id @default(autoincrement())
   name          String
@@ -247,24 +270,144 @@ model InventoryTransaction {
   @@index([createdAt])
 }
 
-model CustomerFeedback {
-  id               Int      @id @default(autoincrement())
-  customerName     String?
-  customerPhone    String?
-  customerEmail    String?
-  ratingOverall    Int      // 1-5
-  ratingTables     Int?     // 1-5
-  ratingVibe       Int?     // 1-5
-  ratingFood       Int?     // 1-5
-  ratingStaff      Int?     // 1-5
-  tags             String?  // Comma-separated badges/tags
-  sentiment        String   // "positive" | "negative" | "neutral"
-  generatedReview  String?  @db.Text
-  privateFeedback  String?  @db.Text // If negative rating, complaint message
-  postedToGoogle   Boolean  @default(false)
-  createdAt        DateTime @default(now())
+model Employee {
+  id                    Int                  @id @default(autoincrement())
+  empCode               String               @unique // e.g. "EMP-001"
+  name                  String
+  phoneNumber           String
+  roleTitle             String               @default("Staff") // e.g. "Table Marker", "Cafe Staff", "Manager"
+  monthlySalary         Float                @default(0) // Base monthly salary (₹)
+  monthlyLeaveAllocated Float                @default(2) // Paid leaves allocated per month before salary deduction
+  joiningDate           DateTime             @default(now())
+  notes                 String?
+  isActive              Boolean              @default(true)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
 
-  @@index([customerPhone])
-  @@index([sentiment])
+  payouts       EmployeePayout[]
+  attendances   EmployeeAttendance[]
+
+  @@index([isActive])
+}
+
+model EmployeePayout {
+  id            Int      @id @default(autoincrement())
+  empId         Int
+  employee      Employee @relation(fields: [empId], references: [id], onDelete: Cascade)
+  amount        Float
+  type          String   // "salary" | "advance" | "drawer_cash"
+  paymentMethod String   @default("Cash") // "Cash" | "Drawer Cash" | "UPI" | "Bank Transfer"
+  payoutDate    DateTime @default(now())
+  salaryMonth   String   // "YYYY-MM" for monthly payroll & expense totals
+  note          String?
+  recordedBy    String   // staff/admin username who logged it
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([empId])
+  @@index([salaryMonth])
+  @@index([payoutDate])
+  @@index([type])
+}
+
+model EmployeeAttendance {
+  id        Int      @id @default(autoincrement())
+  empId     Int
+  employee  Employee @relation(fields: [empId], references: [id], onDelete: Cascade)
+  date      String   // Canonical IST date "YYYY-MM-DD"
+  monthKey  String   // "YYYY-MM"
+  status    String   // "present" | "absent" | "half_day" | "leave"
+  note      String?
+  markedBy  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empId, date])
+  @@index([monthKey])
+  @@index([date])
+}
+
+model BusinessExpense {
+  id            Int      @id @default(autoincrement())
+  title         String   // e.g. "Shop Rent", "Cigarettes Stock", "Milk 10 Pouches"
+  scope         String   // "monthly" | "daily"
+  category      String   // Custom or preset category/item name (e.g. "Cigarettes", "Milk", "Mayo", "Rent")
+  quantity      String?  // Optional quantity (e.g. "2 packets", "1 kg", "5")
+  amount        Float
+  expenseDate   DateTime @default(now())
+  monthKey      String   // Canonical IST "YYYY-MM"
+  paymentMethod String   @default("Drawer Cash") // "Drawer Cash" | "Cash" | "UPI" | "Bank Transfer"
+  note                String?
+  recordedBy          String
+  cigarettePurchaseId Int?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([monthKey])
+  @@index([scope])
+  @@index([category])
+  @@index([expenseDate])
+  @@index([cigarettePurchaseId])
+}
+
+model CigaretteStock {
+  id              Int                 @id @default(autoincrement())
+  menuItemId      Int                 @unique
+  menuItem        MenuItem            @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  sticksPerPacket   Int                 @default(10) // 1 box/packet = 10 sticks (editable per brand)
+  totalSticks       Int                 @default(0)  // Packets = floor(totalSticks/sticksPerPacket), Loose = totalSticks % sticksPerPacket
+  openingCostPerBox Float?              // Purchase cost per box entered with Opening Stock (₹)
+  updatedAt         DateTime            @updatedAt
+  logs            CigaretteStockLog[]
+}
+
+model CigarettePurchase {
+  id            Int                     @id @default(autoincrement())
+  purchaseDate  DateTime                @default(now())
+  monthKey      String                  // Canonical IST "YYYY-MM"
+  totalAmount   Float
+  paymentMethod String                  @default("Drawer Cash")
+  billPhoto     String?                 @db.Text // Base64 compressed photo of purchase bill
+  note          String?
+  recordedBy    String
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  items         CigarettePurchaseItem[]
+
+  @@index([monthKey])
+  @@index([purchaseDate])
+}
+
+model CigarettePurchaseItem {
+  id           Int               @id @default(autoincrement())
+  purchaseId   Int
+  purchase     CigarettePurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  menuItemId   Int
+  itemName     String
+  packetsAdded Int               @default(0)
+  looseAdded   Int               @default(0)
+  sticksAdded  Int
+  lineAmount   Float?            // Purchase amount (₹) for this cigarette brand
+
+  @@index([purchaseId])
+  @@index([menuItemId])
+}
+
+model CigaretteStockLog {
+  id             Int            @id @default(autoincrement())
+  stockId        Int
+  stock          CigaretteStock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+  type           String         // "OPENING" | "PURCHASE" | "SALE" | "RETURN" | "ADJUSTMENT"
+  sticksDelta    Int
+  sticksBefore   Int
+  sticksAfter    Int
+  packetsEntered Int?
+  looseEntered   Int?
+  note           String?
+  recordedBy     String
+  createdAt      DateTime       @default(now())
+
+  @@index([stockId])
+  @@index([type])
   @@index([createdAt])
 }

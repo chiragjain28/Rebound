@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useTheme } from '../../contexts/ThemeContext';
 import { 
   TrendingUp, 
   Layers, 
@@ -60,8 +61,35 @@ export interface AnalyticsLineChartsProps {
 type MetricKey = 'all' | 'total' | 'billiards' | 'cafe' | 'credit';
 
 export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, onSelectDate }) => {
+  const { isDark } = useTheme();
   const [activeTab, setActiveTab] = useState<MetricKey>('all');
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+
+  const palette = isDark
+    ? {
+        total: '#f4f4f5',
+        snooker: '#a1a1aa',
+        pool: '#2dd4bf',
+        cafe: '#fbbf24',
+        credit: '#fb7185',
+        grid: '#26262e',
+        axisLabel: '#71717a',
+        xLabel: '#a1a1aa',
+        nodeRing: '#121215',
+        hoverGuide: '#52525b',
+      }
+    : {
+        total: '#0f172a',
+        snooker: '#64748b',
+        pool: '#0d9488',
+        cafe: '#b45309',
+        credit: '#991b1b',
+        grid: '#e2e8f0',
+        axisLabel: '#94a3b8',
+        xLabel: '#64748b',
+        nodeRing: '#ffffff',
+        hoverGuide: '#94a3b8',
+      };
 
   // Normalize points sorted chronologically
   const points: ChartDataPoint[] = React.useMemo(() => {
@@ -289,7 +317,10 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
             }`}
           >
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${activeTab === 'total' ? 'bg-slate-300' : 'bg-slate-900'}`} />
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeTab === 'total' ? '#cbd5e1' : palette.total }}
+              />
               <span className={activeTab === 'total' ? 'text-slate-300' : 'text-slate-500'}>Overall Total</span>
             </div>
             <p className={`text-lg font-black font-mono mt-1 ${activeTab === 'total' ? 'text-white' : 'text-slate-900'}`}>
@@ -380,24 +411,24 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
             <defs>
               {/* Executive Muted Gradients (Ultra subtle, no neon brightness) */}
               <linearGradient id="grad-total" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0f172a" stopOpacity="0.06" />
-                <stop offset="100%" stopColor="#0f172a" stopOpacity="0.0" />
+                <stop offset="0%" stopColor={palette.total} stopOpacity={isDark ? '0.12' : '0.06'} />
+                <stop offset="100%" stopColor={palette.total} stopOpacity="0.0" />
               </linearGradient>
               <linearGradient id="grad-snooker" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#475569" stopOpacity="0.05" />
-                <stop offset="100%" stopColor="#475569" stopOpacity="0.0" />
+                <stop offset="0%" stopColor={palette.snooker} stopOpacity="0.08" />
+                <stop offset="100%" stopColor={palette.snooker} stopOpacity="0.0" />
               </linearGradient>
               <linearGradient id="grad-pool" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0d9488" stopOpacity="0.05" />
-                <stop offset="100%" stopColor="#0d9488" stopOpacity="0.0" />
+                <stop offset="0%" stopColor={palette.pool} stopOpacity="0.08" />
+                <stop offset="100%" stopColor={palette.pool} stopOpacity="0.0" />
               </linearGradient>
               <linearGradient id="grad-cafe" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#b45309" stopOpacity="0.05" />
-                <stop offset="100%" stopColor="#b45309" stopOpacity="0.0" />
+                <stop offset="0%" stopColor={palette.cafe} stopOpacity="0.08" />
+                <stop offset="100%" stopColor={palette.cafe} stopOpacity="0.0" />
               </linearGradient>
               <linearGradient id="grad-credit" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#991b1b" stopOpacity="0.05" />
-                <stop offset="100%" stopColor="#991b1b" stopOpacity="0.0" />
+                <stop offset="0%" stopColor={palette.credit} stopOpacity="0.08" />
+                <stop offset="100%" stopColor={palette.credit} stopOpacity="0.0" />
               </linearGradient>
             </defs>
 
@@ -411,7 +442,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                     y1={y}
                     x2={svgWidth - padRight}
                     y2={y}
-                    stroke="#e2e8f0"
+                    stroke={palette.grid}
                     strokeDasharray={idx === 0 ? '0' : '4 4'}
                     strokeWidth={idx === 0 ? '1.5' : '1'}
                   />
@@ -421,7 +452,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                     textAnchor="end"
                     fontSize="10"
                     fontWeight="600"
-                    fill="#94a3b8"
+                    fill={palette.axisLabel}
                     fontFamily="monospace"
                   >
                     ₹{val >= 1000 ? `${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k` : val.toFixed(0)}
@@ -453,7 +484,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSmoothPath(cafeSeries)}
                 fill="none"
-                stroke="#b45309"
+                stroke={palette.cafe}
                 strokeWidth={activeTab === 'cafe' ? 2 : 1.25}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -465,7 +496,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSmoothPath(poolSeries)}
                 fill="none"
-                stroke="#0d9488"
+                stroke={palette.pool}
                 strokeWidth={activeTab === 'billiards' ? 2 : 1.25}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -477,7 +508,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSmoothPath(snookerSeries)}
                 fill="none"
-                stroke="#64748b"
+                stroke={palette.snooker}
                 strokeWidth={activeTab === 'billiards' ? 2 : 1.25}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -489,7 +520,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSmoothPath(creditSeries)}
                 fill="none"
-                stroke="#991b1b"
+                stroke={palette.credit}
                 strokeWidth={activeTab === 'credit' ? 2 : 1.25}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -497,12 +528,12 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               />
             )}
 
-            {/* 5. Overall Total Sales (Deep Slate 900 - Master Clean Line) */}
+            {/* 5. Overall Total Sales (Master Clean Line — Crisp White in Dark, Slate 900 in Light) */}
             {(activeTab === 'all' || activeTab === 'total') && (
               <path
                 d={buildSmoothPath(totalSeries)}
                 fill="none"
-                stroke="#0f172a"
+                stroke={palette.total}
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -520,8 +551,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                       cx={x}
                       cy={getYCoord(totalSeries[i])}
                       r={isHov ? 4.5 : 2.5}
-                      fill="#0f172a"
-                      stroke="#ffffff"
+                      fill={palette.total}
+                      stroke={palette.nodeRing}
                       strokeWidth={isHov ? 2 : 1.5}
                     />
                   )}
@@ -531,16 +562,16 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                         cx={x}
                         cy={getYCoord(snookerSeries[i])}
                         r={isHov ? 4.5 : 2.5}
-                        fill="#64748b"
-                        stroke="#ffffff"
+                        fill={palette.snooker}
+                        stroke={palette.nodeRing}
                         strokeWidth={1.5}
                       />
                       <circle
                         cx={x}
                         cy={getYCoord(poolSeries[i])}
                         r={isHov ? 4.5 : 2.5}
-                        fill="#0d9488"
-                        stroke="#ffffff"
+                        fill={palette.pool}
+                        stroke={palette.nodeRing}
                         strokeWidth={1.5}
                       />
                     </>
@@ -550,8 +581,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                       cx={x}
                       cy={getYCoord(cafeSeries[i])}
                       r={isHov ? 4.5 : 2.5}
-                      fill="#b45309"
-                      stroke="#ffffff"
+                      fill={palette.cafe}
+                      stroke={palette.nodeRing}
                       strokeWidth={1.5}
                     />
                   )}
@@ -560,8 +591,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                       cx={x}
                       cy={getYCoord(creditSeries[i])}
                       r={isHov ? 4.5 : 2.5}
-                      fill="#991b1b"
-                      stroke="#ffffff"
+                      fill={palette.credit}
+                      stroke={palette.nodeRing}
                       strokeWidth={1.5}
                     />
                   )}
@@ -577,7 +608,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                   y1={padTop}
                   x2={getXCoord(hoverIndex)}
                   y2={padTop + plotHeight}
-                  stroke="#94a3b8"
+                  stroke={palette.hoverGuide}
                   strokeWidth="1"
                   strokeDasharray="3 3"
                 />
@@ -587,8 +618,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                     cx={getXCoord(hoverIndex)}
                     cy={getYCoord(totalSeries[hoverIndex])}
                     r="4.5"
-                    fill="#0f172a"
-                    stroke="#ffffff"
+                    fill={palette.total}
+                    stroke={palette.nodeRing}
                     strokeWidth="2"
                   />
                 )}
@@ -598,16 +629,16 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                       cx={getXCoord(hoverIndex)}
                       cy={getYCoord(snookerSeries[hoverIndex])}
                       r="4"
-                      fill="#64748b"
-                      stroke="#ffffff"
+                      fill={palette.snooker}
+                      stroke={palette.nodeRing}
                       strokeWidth="1.5"
                     />
                     <circle
                       cx={getXCoord(hoverIndex)}
                       cy={getYCoord(poolSeries[hoverIndex])}
                       r="4"
-                      fill="#0d9488"
-                      stroke="#ffffff"
+                      fill={palette.pool}
+                      stroke={palette.nodeRing}
                       strokeWidth="1.5"
                     />
                   </>
@@ -617,8 +648,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                     cx={getXCoord(hoverIndex)}
                     cy={getYCoord(cafeSeries[hoverIndex])}
                     r="4"
-                    fill="#b45309"
-                    stroke="#ffffff"
+                    fill={palette.cafe}
+                    stroke={palette.nodeRing}
                     strokeWidth="1.5"
                   />
                 )}
@@ -627,8 +658,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                     cx={getXCoord(hoverIndex)}
                     cy={getYCoord(creditSeries[hoverIndex])}
                     r="4"
-                    fill="#991b1b"
-                    stroke="#ffffff"
+                    fill={palette.credit}
+                    stroke={palette.nodeRing}
                     strokeWidth="1.5"
                   />
                 )}
@@ -647,7 +678,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
                   textAnchor="middle"
                   fontSize="10"
                   fontWeight="600"
-                  fill="#64748b"
+                  fill={palette.xLabel}
                 >
                   {p.date}
                 </text>
@@ -780,8 +811,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
             <svg viewBox="0 0 200 42" className="w-full h-10 overflow-hidden">
               <defs>
                 <linearGradient id="spark-total" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0f172a" stopOpacity="0.08" />
-                  <stop offset="100%" stopColor="#0f172a" stopOpacity="0.0" />
+                  <stop offset="0%" stopColor={palette.total} stopOpacity={isDark ? '0.16' : '0.08'} />
+                  <stop offset="100%" stopColor={palette.total} stopOpacity="0.0" />
                 </linearGradient>
               </defs>
               <path
@@ -791,7 +822,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSparklinePath(totalSeries, 200, 42)}
                 fill="none"
-                stroke="#0f172a"
+                stroke={palette.total}
                 strokeWidth="1.75"
                 strokeLinecap="round"
               />
@@ -836,21 +867,21 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSparklinePath(snookerSeries, 200, 42, Math.max(...snookerSeries, ...poolSeries, 1))}
                 fill="none"
-                stroke="#64748b"
+                stroke={palette.snooker}
                 strokeWidth="1.75"
                 strokeLinecap="round"
               />
               <path
                 d={buildSparklinePath(poolSeries, 200, 42, Math.max(...snookerSeries, ...poolSeries, 1))}
                 fill="none"
-                stroke="#0d9488"
+                stroke={palette.pool}
                 strokeWidth="1.75"
                 strokeLinecap="round"
               />
             </svg>
             <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-1">
               <span className="text-slate-600 font-bold">● Snooker</span>
-              <span className="text-teal-700 font-bold">● Pool</span>
+              <span className="font-bold" style={{ color: palette.pool }}>● Pool</span>
             </div>
           </div>
         </div>
@@ -881,8 +912,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
             <svg viewBox="0 0 200 42" className="w-full h-10 overflow-hidden">
               <defs>
                 <linearGradient id="spark-cafe" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#b45309" stopOpacity="0.08" />
-                  <stop offset="100%" stopColor="#b45309" stopOpacity="0.0" />
+                  <stop offset="0%" stopColor={palette.cafe} stopOpacity="0.12" />
+                  <stop offset="100%" stopColor={palette.cafe} stopOpacity="0.0" />
                 </linearGradient>
               </defs>
               <path
@@ -892,7 +923,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSparklinePath(cafeSeries, 200, 42)}
                 fill="none"
-                stroke="#b45309"
+                stroke={palette.cafe}
                 strokeWidth="1.75"
                 strokeLinecap="round"
               />
@@ -930,8 +961,8 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
             <svg viewBox="0 0 200 42" className="w-full h-10 overflow-hidden">
               <defs>
                 <linearGradient id="spark-credit" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#991b1b" stopOpacity="0.08" />
-                  <stop offset="100%" stopColor="#991b1b" stopOpacity="0.0" />
+                  <stop offset="0%" stopColor={palette.credit} stopOpacity="0.12" />
+                  <stop offset="100%" stopColor={palette.credit} stopOpacity="0.0" />
                 </linearGradient>
               </defs>
               <path
@@ -941,7 +972,7 @@ export const AnalyticsLineCharts: React.FC<AnalyticsLineChartsProps> = ({ data, 
               <path
                 d={buildSparklinePath(creditSeries, 200, 42)}
                 fill="none"
-                stroke="#991b1b"
+                stroke={palette.credit}
                 strokeWidth="1.75"
                 strokeLinecap="round"
               />
