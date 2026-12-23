@@ -6,31 +6,41 @@ $binDir = "$pgsqlDir\bin"
 $dataDir = "$pgsqlDir\data"
 $logFile = "$pgsqlDir\server.log"
 
-if (-not (Test-Path "$binDir\postgres.exe")) {
+if (-not (Test-Path "$binDir\pg_ctl.exe") -or -not (Test-Path "$binDir\postgres.exe")) {
     Write-Error "PostgreSQL binaries not found at $binDir"
     exit 1
 }
 
-# Check if already running on port 5432
-$conn = Get-NetTCPConnection -LocalPort 5432 -ErrorAction SilentlyContinue
-if ($conn) {
+# Check if PostgreSQL is already running cleanly on port 5432
+$listenConn = Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue
+if ($listenConn) {
     Write-Host "✅ PostgreSQL is already running on port 5432." -ForegroundColor Green
     exit 0
 }
 
-# Remove stale postmaster.pid if server died unexpectedly
-if (Test-Path "$dataDir\postmaster.pid") {
+# Remove stale postmaster.pid only if pg_ctl confirms no server is running
+& "$binDir\pg_ctl.exe" -D "$dataDir" status *> $null
+if ($LASTEXITCODE -ne 0 -and (Test-Path "$dataDir\postmaster.pid")) {
     Remove-Item "$dataDir\postmaster.pid" -Force
 }
 
 Write-Host "🚀 Starting local PostgreSQL database..." -ForegroundColor Cyan
-$cmd = "`"$binDir\postgres.exe`" -D `"$dataDir`""
-Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
-Start-Sleep -Seconds 2
+# Launch in a hidden isolated console so Ctrl+C in the parent terminal never kills PostgreSQL
+$proc = Start-Process -FilePath "$binDir\pg_ctl.exe" `
+    -ArgumentList "-D `"$dataDir`" -l `"$logFile`" -w start" `
+    -WindowStyle Hidden `
+    -Wait `
+    -PassThru
 
-$conn = Get-NetTCPConnection -LocalPort 5432 -ErrorAction SilentlyContinue
-if ($conn) {
+if ($proc.ExitCode -ne 0) {
+    Write-Error "❌ PostgreSQL failed to start (exit $($proc.ExitCode)). Check log file: $logFile"
+    exit 1
+}
+
+$listenConn = Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue
+if ($listenConn) {
     Write-Host "✅ PostgreSQL local database server started successfully on port 5432!" -ForegroundColor Green
 } else {
-    Write-Host "⚠️ PostgreSQL server starting up. Log file: $logFile" -ForegroundColor Yellow
+    Write-Error "⚠️ PostgreSQL started but is not listening on port 5432. Check log file: $logFile"
+    exit 1
 }

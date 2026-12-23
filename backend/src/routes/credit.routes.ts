@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { prisma } from '../index';
 import { authenticateToken } from '../middleware/auth';
 import { broadcast } from '../websocket';
+import { reconcileCustomerWallet } from '../services/walletReconciliation.service';
+import { recalculateCustomerStats, syncVisitBalanceFromCredits } from '../utils/customerStats';
 
 const router = Router();
 
@@ -238,8 +240,16 @@ router.post('/', authenticateToken, async (req, res) => {
       data: { currentCreditDue: { increment: numAmount } }
     });
 
-    broadcast({ type: 'CREDIT_RECORD_CREATE', creditRecord, udhar: creditRecord });
-    res.status(201).json(creditRecord);
+    // If customer has any available advance balance in wallet, immediately reconcile!
+    await reconcileCustomerWallet(customerId);
+
+    const updatedCredit = await prisma.creditRecord.findUnique({
+      where: { id: creditRecord.id },
+      include: { customer: true, visit: true }
+    });
+
+    broadcast({ type: 'CREDIT_RECORD_CREATE', creditRecord: updatedCredit || creditRecord, udhar: updatedCredit || creditRecord });
+    res.status(201).json(updatedCredit || creditRecord);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -275,36 +285,24 @@ const handlePayOrSettleCredit = async (req: any, res: any) => {
         include: { customer: true, visit: true }
       });
 
-      // Record a settlement Payment
+      // Record a direct settlement Payment (visitId: null so timeline classifies it as Direct Udhar Settlement)
       await tx.payment.create({
         data: {
           customerId: rec.customerId,
-          visitId: rec.visitId,
+          visitId: null,
           amount: dueAmount,
           method: 'Cash',
           type: 'credit_settlement'
         }
       });
 
-      // Update customer stats
-      await tx.customer.update({
-        where: { id: rec.customerId },
-        data: {
-          currentCreditDue: { decrement: dueAmount },
-          lifetimePaid: { increment: dueAmount }
-        }
-      });
-
-      // If associated with a visit, update visit balance
+      // If associated with a visit, sync visit balance and status
       if (rec.visitId) {
-        await tx.visit.update({
-          where: { id: rec.visitId },
-          data: {
-            balanceDue: 0,
-            paymentStatus: 'paid'
-          }
-        });
+        await syncVisitBalanceFromCredits(tx, rec.visitId);
       }
+
+      // Update customer stats canonically
+      await recalculateCustomerStats(rec.customerId, tx);
 
       return rec;
     });

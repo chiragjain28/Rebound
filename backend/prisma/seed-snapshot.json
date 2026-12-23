@@ -1,0 +1,2144 @@
+{
+  "exportedAt": "2026-12-05T16:39:54.254Z",
+  "tables": [
+    {
+      "number": 1,
+      "name": "JBS - Mid Snooker",
+      "gameType": "MidSnooker",
+      "ratePerHour": 220,
+      "status": "available"
+    },
+    {
+      "number": 2,
+      "name": "Sharma - Mid Snooker",
+      "gameType": "MidSnooker",
+      "ratePerHour": 250,
+      "status": "available"
+    },
+    {
+      "number": 1,
+      "name": null,
+      "gameType": "Pool",
+      "ratePerHour": null,
+      "status": "available"
+    },
+    {
+      "number": 1,
+      "name": null,
+      "gameType": "PS4",
+      "ratePerHour": null,
+      "status": "available"
+    }
+  ],
+  "menuItems": [
+    {
+      "name": "Classic Street-Style Maggie",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Cheese Burst Maggie",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Veggie Delight Maggie",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Peri Peri Maggie",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Veggie Cheesy Delight Maggie",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Sweet Corn Cheesy Maggie",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Double Masala Maggie",
+      "price": 100,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Double Chesse Maggie",
+      "price": 140,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Punjabi Tadka Maggie",
+      "price": 140,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Punjabi Chesse Tadka Maggie",
+      "price": 160,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Classic Aloo Tikki Burger",
+      "price": 70,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Mexican Spicy Burger",
+      "price": 80,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Cheese Corn Burger",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Cheese Mexican Spicy Burger",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Paneer Crunch Burger",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Bombay Street Special Sandwhich",
+      "price": 80,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Grilled Veg Sandwhich",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Masala Veg Sandwhich",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Cheesy Masala Melt Sandwhich",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Mint Chutney Cheese Sandwhich",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Sweet Corn Cheese Melt Sandwhich",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Chesse Grilled Veg Sandwhich",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Tandoori Paneer Grill Sandwhich",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Classic Crunch Fries",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Spicy Peri Peri Fries",
+      "price": 100,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Cheesy Fire Fries",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Ultimate Loaded Cheese Fries",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Classic Cold Coffee",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Hazelnut Chill Brew",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Strawberry Bliss Shake",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Oreo Blast Shake",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "KitKat Crunch Shake",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Nutella Dream Shake",
+      "price": 150,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Americano Black Coffee",
+      "price": 80,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Minty Mojito Chill",
+      "price": 100,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Lemon Chill Tea",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Blue Lagoon Breeze",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Strawberry Splash",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Desi Classic Chai",
+      "price": 30,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Royal Masala Chai",
+      "price": 40,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Zesty Adrak Chai",
+      "price": 50,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Classic Hot Coffee",
+      "price": 60,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "lemonade",
+      "price": 70,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Signature Spice Chai",
+      "price": 60,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Green Apple Splash",
+      "price": 130,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Fried Veg Momos",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Fried Paneer Momos",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Fried Chesse Corn Momos",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Choti Advance",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Badi Advance",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Ultra Cassic Mild",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Classic Mild",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Connect",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Fine Touch",
+      "price": 25,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "American Fruit",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "American Clove",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Indie Mint Pan",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Indie Mint",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Ice Burst",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Mix Pod",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Choti Gold Flake Lite",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Choti Gold Flake Mint",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Badi Gold Flake",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Tropical",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Double Switch",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Malboro Clove Mix",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Malboro Red",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Honey Drew Blend",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Marlboro Lite",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Flake button",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Shift Duos Stellar",
+      "price": 25,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Punch twist",
+      "price": 14,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Pepsi 250ml",
+      "price": 0,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Thums up glass",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Fanta",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Maza",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Fanta Can",
+      "price": 50,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Pepsi 500ml",
+      "price": 0,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Coca Cola",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Coca Cola Plastic Bottle",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Fanta Plastic",
+      "price": 25,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Sprite cane",
+      "price": 50,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Sprite",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Red Bull",
+      "price": 140,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Diet Coke",
+      "price": 70,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Monster Energy",
+      "price": 140,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Water Bottle 0.5L",
+      "price": 10,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Water Bottle 1L Kinley plus 30",
+      "price": 30,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Water Bottle 1L",
+      "price": 20,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Pool Peri Peri Fries",
+      "price": 80,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Pool Masala Veg Sandwich",
+      "price": 70,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Pool Classic Street-Style Maggie",
+      "price": 70,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Snooker Peri Peri Fries",
+      "price": 90,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Snooker Masala Veg Sandwich",
+      "price": 70,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Vegetable Cheese Sandwich",
+      "price": 110,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Mojito and Masala Sandwich",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Combo Cheese Maggie + coldrink",
+      "price": 109,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Combo Vegetable sandwich + mojito",
+      "price": 119,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Classic Regular",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Combo Aloo Tikki + Classic Fries + Cold Drink",
+      "price": 159,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Hot Choclate",
+      "price": 70,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Combo Maggie + Kitkat shake",
+      "price": 139,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Originals",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Black Filter",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Half Classic Hot Coffee",
+      "price": 40,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Chilli Cheese Chutney",
+      "price": 120,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Choti gold",
+      "price": 17,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Extra Cheese",
+      "price": 20,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Social",
+      "price": 30,
+      "category": "Cigarettes",
+      "isActive": true
+    },
+    {
+      "name": "Nutella dream shake",
+      "price": 150,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Nutella Sandwich",
+      "price": 150,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Imported Red Bull",
+      "price": 150,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Imported Monster Energy Drink",
+      "price": 280,
+      "category": "Cold Drinks",
+      "isActive": true
+    },
+    {
+      "name": "Test Cafe & Cigs 287",
+      "price": 287,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Test Cafe 300",
+      "price": 300,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Test Cafe & Games 789",
+      "price": 789,
+      "category": "Cafe",
+      "isActive": true
+    },
+    {
+      "name": "Test 170 Order",
+      "price": 170,
+      "category": "Cafe",
+      "isActive": true
+    }
+  ],
+  "inventoryItems": [
+    {
+      "name": "Choti Advance",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Choti Advance",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Badi Advance",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Badi Advance",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Ultra Cassic Mild",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Ultra Cassic Mild",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Classic Mild",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Classic Mild",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Connect",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 20,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Connect",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Fine Touch",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 25,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Fine Touch",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "American Fruit",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "American Fruit",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "American Clove",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "American Clove",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Indie Mint Pan",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Indie Mint Pan",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Indie Mint",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Indie Mint",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Ice Burst",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Ice Burst",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Mix Pod",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Mix Pod",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Choti Gold Flake Lite",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Choti Gold Flake Lite",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Choti Gold Flake Mint",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Choti Gold Flake Mint",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Badi Gold Flake",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Badi Gold Flake",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Tropical",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Tropical",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Double Switch",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Double Switch",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Malboro Clove Mix",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Malboro Clove Mix",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Malboro Red",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Malboro Red",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Marlboro Lite",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Marlboro Lite",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Flake button",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Flake button",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Shift Duos Stellar",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 20,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 25,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Shift Duos Stellar",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Punch twist",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 14,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Punch twist",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Pepsi 250ml",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 0,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Pepsi 250ml",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Thums up glass",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Thums up glass",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Fanta",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Fanta",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Maza",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Maza",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Fanta Can",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 50,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Fanta Can",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Pepsi 500ml",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 0,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Pepsi 500ml",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Coca Cola",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Coca Cola",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Coca Cola Plastic Bottle",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Coca Cola Plastic Bottle",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Fanta Plastic",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 25,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Fanta Plastic",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Sprite cane",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 50,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Sprite cane",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Sprite",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Sprite",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Red Bull",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 140,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Red Bull",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Diet Coke",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 70,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Diet Coke",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Water Bottle 0.5L",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 10,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Water Bottle 0.5L",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Water Bottle 1L Kinley plus 30",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Water Bottle 1L Kinley plus 30",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Water Bottle 1L",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 1,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 20,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Water Bottle 1L",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Classic Regular",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Classic Regular",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Originals",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Originals",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Black Filter",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Black Filter",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Choti gold",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Choti gold",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Social",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 20,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 30,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Social",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Honey Drew Blend",
+      "category": "Club",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": 17,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Honey Drew Blend",
+        "category": "Cigarettes"
+      }
+    },
+    {
+      "name": "Monster Energy",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 140,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Monster Energy",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Imported Red Bull",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 150,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Imported Red Bull",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Imported Monster Energy Drink",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cans",
+      "piecesPerBox": 1,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": 280,
+      "isActive": true,
+      "linkedMenuItem": {
+        "name": "Imported Monster Energy Drink",
+        "category": "Cold Drinks"
+      }
+    },
+    {
+      "name": "Sandwich Bread (Jumbo Loaf)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 1,
+      "minStockAlert": 5,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Burger Buns",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets (of 4)",
+      "piecesPerBox": 4,
+      "minStockAlert": 6,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Amul Taaza Milk (1L)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 1,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Amul Butter Block (500g)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "blocks",
+      "piecesPerBox": 1,
+      "minStockAlert": 3,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Amul Cheese Slices (Pack of 48)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "slices",
+      "piecesPerBox": 48,
+      "minStockAlert": 24,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Mozzarella & Cheddar Blend Cheese (1kg)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Fresh Paneer (Cottage Cheese)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "kg",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Vanilla Ice Cream (4L Tub)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "tubs",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Maggi 2-Minute Noodles (Single Packs)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 24,
+      "minStockAlert": 24,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Maggi Masala-e-Magic Seasoning (Box)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 72,
+      "minStockAlert": 20,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "McCain French Fries (Frozen 9mm)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "kg",
+      "piecesPerBox": 1,
+      "minStockAlert": 5,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Aloo Tikki Burger Patties (Frozen)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 20,
+      "minStockAlert": 15,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Crunchy Paneer Burger Patties (Frozen)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 10,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Veg Momos (Frozen)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 50,
+      "minStockAlert": 30,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Paneer Momos (Frozen)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 50,
+      "minStockAlert": 30,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Cheese Corn Momos (Frozen)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 50,
+      "minStockAlert": 30,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Sweet Corn Kernels (Frozen 1kg)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 1,
+      "minStockAlert": 3,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Refined Frying Oil (15L Tin)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "tins",
+      "piecesPerBox": 1,
+      "minStockAlert": 1,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Tea Leaves / Chai Patti (Tata Gold / Wagh Bakri)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "kg",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Nescafe Classic Coffee (200g Jar)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "jars",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Drinking Chocolate / Cocoa Powder",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "jars",
+      "piecesPerBox": 1,
+      "minStockAlert": 1,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Hershey’s Chocolate Syrup (623g)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Hazelnut Coffee Syrup (750ml)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 1,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Strawberry Fruit Crush / Syrup",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Mojito Mint Syrup (750ml)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Blue Curacao Lagoon Syrup (750ml)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Green Apple Syrup (750ml)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Club Soda (Can / Bottle)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 24,
+      "minStockAlert": 12,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "KitKat 4-Finger Bars (Shake Prep)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 24,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Oreo Biscuit Packets (Shake Prep)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 24,
+      "minStockAlert": 10,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Nutella Hazelnut Spread (1kg Jar)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "jars",
+      "piecesPerBox": 1,
+      "minStockAlert": 1,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Granulated Sugar",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "kg",
+      "piecesPerBox": 1,
+      "minStockAlert": 5,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Fresh Lemons (Nimbu)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "kg",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Fresh Ginger (Adrak)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "kg",
+      "piecesPerBox": 1,
+      "minStockAlert": 1,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Green Cardamom (Elaichi)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "grams",
+      "piecesPerBox": 100,
+      "minStockAlert": 100,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Veg Mayonnaise (1kg Pouch)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pouches",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Tomato Ketchup (1kg Bottle / Pouch)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 3,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Tandoori Sandwich Spread / Sauce",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "bottles",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Liquid Nacho Cheese Dip (1kg)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pouches",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Momo Red Chilli Garlic Dip",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "jars",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Mint Coriander Green Chutney",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "jars",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Peri Peri Seasoning Sprinkler",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "jars",
+      "piecesPerBox": 1,
+      "minStockAlert": 1,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Sandwich & Chaat Masala Powder",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 1,
+      "minStockAlert": 2,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Hot Beverage Paper Cups (Chai / Coffee 150ml)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "cups",
+      "piecesPerBox": 100,
+      "minStockAlert": 100,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Cold Drink Paper / Plastic Glasses (300ml)",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "glasses",
+      "piecesPerBox": 100,
+      "minStockAlert": 100,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "French Fries Paper Cones / Trays",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 100,
+      "minStockAlert": 50,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Burger & Sandwich Butter Paper Sheets",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "sheets",
+      "piecesPerBox": 200,
+      "minStockAlert": 100,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Tissue Paper / Napkins Pack",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "packets",
+      "piecesPerBox": 1,
+      "minStockAlert": 5,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    },
+    {
+      "name": "Drinking Straws & Wooden Stirrers",
+      "category": "Cafe",
+      "subCategory": null,
+      "currentStock": 0,
+      "unit": "pieces",
+      "piecesPerBox": 200,
+      "minStockAlert": 100,
+      "costPrice": null,
+      "sellingPrice": null,
+      "isActive": true,
+      "linkedMenuItem": null
+    }
+  ]
+}

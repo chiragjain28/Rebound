@@ -12,17 +12,17 @@ import {
   CreditCard,
   BarChart3,
   SlidersHorizontal,
-  BookOpen,
   Boxes,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
   X,
+  QrCode,
 } from 'lucide-react';
 import { AddItemsModal } from './AddItemsModal';
 import { AddTablesModal } from './AddTablesModal';
-import { CustomerManagerModal } from './CustomerManagerModal';
 import { QuickSaleModal } from './QuickSaleModal';
+import { ReviewQrModal } from './ReviewQrModal';
 
 const SIDEBAR_STORAGE_KEY = 'rebound_sidebar_collapsed';
 
@@ -36,8 +36,8 @@ export const Sidebar: React.FC = () => {
 
   const [showAddItems, setShowAddItems] = useState(false);
   const [showAddTables, setShowAddTables] = useState(false);
-  const [showCustomers, setShowCustomers] = useState(false);
   const [showQuickSale, setShowQuickSale] = useState(false);
+  const [showReviewQr, setShowReviewQr] = useState(false);
 
   // Restore saved collapse preference safely on client mount
   useEffect(() => {
@@ -68,6 +68,8 @@ export const Sidebar: React.FC = () => {
     });
   };
 
+  const isAdmin = Boolean(user && ['owner', 'admin'].includes((user.role || '').toLowerCase()));
+
   const navLinks = [
     {
       label: 'Floor Plan',
@@ -87,12 +89,16 @@ export const Sidebar: React.FC = () => {
       Icon: CreditCard,
       isActive: (pathname?.startsWith('/credits') || pathname?.startsWith('/ledger')) ?? false,
     },
-    {
-      label: 'Business Analytics',
-      href: '/analytics',
-      Icon: BarChart3,
-      isActive: pathname?.startsWith('/analytics') ?? false,
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'Business Analytics',
+            href: '/analytics',
+            Icon: BarChart3,
+            isActive: pathname?.startsWith('/analytics') ?? false,
+          },
+        ]
+      : []),
     {
       label: 'Inventory',
       href: '/inventory',
@@ -121,11 +127,11 @@ export const Sidebar: React.FC = () => {
       },
     },
     {
-      label: 'Customer Quick View',
-      Icon: BookOpen,
+      label: 'Google Review QR',
+      Icon: QrCode,
       isActive: false,
       onClick: () => {
-        setShowCustomers(true);
+        setShowReviewQr(true);
         setMobileOpen(false);
       },
     },
@@ -294,7 +300,7 @@ export const Sidebar: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 font-mono leading-tight">
-                  Staff Operator
+                  {isAdmin ? 'Admin Access' : 'Staff Access'}
                 </p>
                 <p className="text-xs font-bold text-slate-900 truncate">
                   {user.name}
@@ -408,9 +414,9 @@ export const Sidebar: React.FC = () => {
         />
       )}
 
-      {showCustomers && (
-        <CustomerManagerModal
-          onClose={() => setShowCustomers(false)}
+      {showReviewQr && (
+        <ReviewQrModal
+          onClose={() => setShowReviewQr(false)}
         />
       )}
     </>

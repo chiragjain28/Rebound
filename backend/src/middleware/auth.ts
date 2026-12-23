@@ -38,3 +38,15 @@ export const authenticateToken = (
     next();
   });
 };
+
+export const requireAdmin = (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  const role = (req.user?.role || '').toLowerCase();
+  if (role !== 'owner' && role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+  next();
+};

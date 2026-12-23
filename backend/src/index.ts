@@ -19,7 +19,9 @@ import udharRoutes from './routes/udhar.routes';
 import tableRoutes from './routes/table.routes';
 import customerRoutes from './routes/customer.routes';
 import inventoryRoutes from './routes/inventory.routes';
+import reviewRoutes from './routes/review.routes';
 import { initNightlyAutoCloseJob } from './jobs/nightlyAutoClose';
+import { reconcileAllCustomers } from './services/walletReconciliation.service';
 
 // Load .env.local first (dev overrides), then fallback to .env (prod defaults)
 dotenv.config({ path: '.env.local', override: true });
@@ -48,11 +50,20 @@ export const prisma = prismaClient.$extends({
   },
 });
 
-// CORS — allow frontend origin from env var (set on Render)
+// CORS — allow frontend origins from env var (comma-separated) + production domain
+const envOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
-  'https://rebound-taupe-theta.vercel.app',  // production frontend
-  process.env.FRONTEND_URL,                   // from Render env var
-].filter(Boolean) as string[];
+  'https://www.reboundclubs.tech',
+  'https://reboundclubs.tech',
+  'https://www.reboundclubs.in',
+  'https://reboundclubs.in',
+  'https://rebound-taupe-theta.vercel.app',
+  ...envOrigins,
+];
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -88,6 +99,7 @@ app.use('/api/udhar', udharRoutes);
 app.use('/api/tables', tableRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/inventory', inventoryRoutes);
+app.use('/api/reviews', reviewRoutes);
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -103,6 +115,7 @@ server.listen(port, async () => {
     await prisma.$queryRaw`SELECT 1`;
     console.log('[DB] Local PostgreSQL connected successfully.');
     initNightlyAutoCloseJob();
+    await reconcileAllCustomers();
   } catch (err) {
     console.warn('[DB] Warning: Cannot reach database server (' + (err.message || err) + ').');
     console.warn("[DB] Ensure local PostgreSQL is running (run 'npm run db:start').");

@@ -47,7 +47,8 @@ model Customer {
   lastName         String         @default("")
   name             String         // Full combined name "firstName lastName"
   phone            String         @unique
-  currentCreditDue Float          @default(0) // Live outstanding balance
+  currentCreditDue Float          @default(0) // Live outstanding balance (what customer owes)
+  advanceBalance   Float          @default(0) // Live pre-paid advance / deposit balance (what lounge owes customer)
   lifetimeSpend    Float          @default(0)
   lifetimePaid     Float          @default(0)
   totalVisits      Int            @default(0)
@@ -69,6 +70,7 @@ model Visit {
   customer             Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
   startTime            DateTime       @default(now())
   endTime              DateTime?
+  updatedAt            DateTime       @default(now()) @updatedAt
   status               String         @default("active") // "active" | "completed"
   staffUsername        String
   staff                Staff          @relation(fields: [staffUsername], references: [username])
@@ -77,6 +79,7 @@ model Visit {
   itemsTotal           Float          @default(0)
   tablesTotal          Float          @default(0)
   customAmount         Float          @default(0)
+  customAmountNote     String?
   visitTotal           Float          @default(0)
   paidAmount           Float          @default(0)
   balanceDue           Float          @default(0)
@@ -241,5 +244,27 @@ model InventoryTransaction {
 
   @@index([itemId])
   @@index([type])
+  @@index([createdAt])
+}
+
+model CustomerFeedback {
+  id               Int      @id @default(autoincrement())
+  customerName     String?
+  customerPhone    String?
+  customerEmail    String?
+  ratingOverall    Int      // 1-5
+  ratingTables     Int?     // 1-5
+  ratingVibe       Int?     // 1-5
+  ratingFood       Int?     // 1-5
+  ratingStaff      Int?     // 1-5
+  tags             String?  // Comma-separated badges/tags
+  sentiment        String   // "positive" | "negative" | "neutral"
+  generatedReview  String?  @db.Text
+  privateFeedback  String?  @db.Text // If negative rating, complaint message
+  postedToGoogle   Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  @@index([customerPhone])
+  @@index([sentiment])
   @@index([createdAt])
 }

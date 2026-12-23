@@ -1,5 +1,8 @@
 import { prisma } from '../index';
 import { broadcast } from '../websocket';
+import { getPlayHourlyRate } from '../utils/pricing';
+import { reconcileCustomerWallet } from './walletReconciliation.service';
+import { recalculateCustomerStats } from '../utils/customerStats';
 
 // Game hourly rates (₹ per hour)
 const GAME_RATES: Record<string, number> = {
@@ -91,10 +94,8 @@ export async function runNightlyAutoClose(
             : (playOperationalCutoff.getTime() <= now.getTime() ? playOperationalCutoff : now);
 
           const durationMinutes = Math.max(1, Math.round((playEndTime.getTime() - playStart.getTime()) / 60000));
-          const hourlyRate = (play as any)?.table?.ratePerHour || GAME_RATES[play.gameType] || 160;
-          const playCost = play.gameType === 'PS4'
-            ? Math.round((durationMinutes / 60) * hourlyRate * (play.playerCount || 1))
-            : Math.round((durationMinutes / 60) * hourlyRate);
+          const hourlyRate = getPlayHourlyRate(play);
+          const playCost = Math.round((durationMinutes / 60) * hourlyRate);
 
           await prisma.tablePlay.update({
             where: { id: play.id },
@@ -116,12 +117,44 @@ export async function runNightlyAutoClose(
       const tablesTotal = allPlays.reduce((sum, p) => sum + p.cost, 0);
       const itemsTotal = visit.orders.reduce((sum, o) => sum + (o.quantity * o.price), 0);
       const visitTotal = Math.round((itemsTotal + tablesTotal + visit.customAmount) * 100) / 100;
-      const totalPaid = visit.payments.reduce((sum, p) => sum + p.amount, 0);
-      const remainingUnpaid = Math.max(0, Math.round((visitTotal - totalPaid) * 100) / 100);
+      let totalPaid = visit.payments
+        .filter((p: any) => p.type !== 'credit_settlement' && p.type !== 'advance_deposit')
+        .reduce((sum, p) => sum + p.amount, 0);
+      let remainingUnpaid = Math.max(0, Math.round((visitTotal - totalPaid) * 100) / 100);
 
-      // 3. If there is an unpaid balance, record a CreditRecord (Udhar) for this customer & visit
+      // 2b. Automatically apply customer's pre-paid advance balance from wallet if available
+      let advanceBalanceApplied = 0;
+      if (visit.customer && visit.customer.advanceBalance > 0 && remainingUnpaid > 0) {
+        advanceBalanceApplied = Math.min(remainingUnpaid, visit.customer.advanceBalance);
+        if (advanceBalanceApplied > 0) {
+          await prisma.customer.update({
+            where: { id: visit.customerId },
+            data: { advanceBalance: { decrement: advanceBalanceApplied } }
+          });
+          await prisma.payment.create({
+            data: {
+              customerId: visit.customerId,
+              visitId: visit.id,
+              amount: advanceBalanceApplied,
+              method: 'Advance Deposit',
+              type: 'advance_deduction'
+            }
+          });
+          totalPaid = Math.round((totalPaid + advanceBalanceApplied) * 100) / 100;
+          remainingUnpaid = Math.max(0, Math.round((visitTotal - totalPaid) * 100) / 100);
+        }
+      }
+
+      const customerPhone = visit.customer?.phone || '';
+      const isWalkIn = Boolean(
+        customerPhone.startsWith('WALK-') || customerPhone.replace(/\D/g, '').length < 10
+      );
+
+      // 3. If there is an unpaid balance:
+      // - For registered customers: Record a CreditRecord (Udhar)
+      // - For walk-in customers: DO NOT record CreditRecord (walk-ins cannot hold credit/udhar)
       let creditRecordId: number | null = null;
-      if (remainingUnpaid > 0) {
+      if (remainingUnpaid > 0 && !isWalkIn) {
         const dateStr = visitEndTime.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
         const cr = await prisma.creditRecord.create({
           data: {
@@ -137,7 +170,14 @@ export async function runNightlyAutoClose(
       }
 
       // 4. Update the visit to completed
-      const paymentStatus = remainingUnpaid === 0 ? 'paid' : (totalPaid > 0 ? 'partially_paid' : 'credit');
+      // Payment status:
+      // - If fully paid: 'paid'
+      // - If unpaid & walk-in: 'unsettled'
+      // - If unpaid & registered: 'partially_paid' (if partial) or 'credit'
+      const paymentStatus = remainingUnpaid === 0 
+        ? 'paid' 
+        : (isWalkIn ? 'unsettled' : (totalPaid > 0 ? 'partially_paid' : 'credit'));
+
       const updatedVisit = await prisma.visit.update({
         where: { id: visit.id },
         data: {
@@ -152,26 +192,9 @@ export async function runNightlyAutoClose(
         }
       });
 
-      // 5. Update Customer's Live currentCreditDue & Lifetime totals
-      const customerStats = await prisma.$queryRaw<any[]>`
-        SELECT
-          COALESCE(SUM(cr.amount - cr."settledAmount"), 0) as current_credit_due,
-          COALESCE((SELECT SUM("visitTotal") FROM "Visit" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_spend,
-          COALESCE((SELECT SUM(amount) FROM "Payment" WHERE "customerId" = ${visit.customerId}), 0) as lifetime_paid
-        FROM "CreditRecord" cr
-        WHERE cr."customerId" = ${visit.customerId} AND cr.status = 'unpaid'
-      `;
-
-      if (customerStats && customerStats.length > 0) {
-        await prisma.customer.update({
-          where: { id: visit.customerId },
-          data: {
-            currentCreditDue: Number(customerStats[0].current_credit_due) || 0,
-            lifetimeSpend: Number(customerStats[0].lifetime_spend) || 0,
-            lifetimePaid: Number(customerStats[0].lifetime_paid) || 0
-          }
-        });
-      }
+      // 5. Reconcile wallet and update Customer's live currentCreditDue & lifetime totals canonically
+      await reconcileCustomerWallet(visit.customerId);
+      await recalculateCustomerStats(visit.customerId);
 
       broadcast({ type: 'VISIT_AUTO_CLOSED', visitId: visit.id, customerId: visit.customerId, remainingUnpaid });
 
